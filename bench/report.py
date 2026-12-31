@@ -27,13 +27,13 @@ def table(title, data, groups):
 
 def match(data, fresh=False):
     cases=data['cases']
-    assert len(cases)==(100 if fresh else 237)
+    assert len(cases)==(100 if fresh else 337)
     if fresh:
-        print('## March holdout\n')
+        print('## April holdout\n')
         groups={'Fresh':range(100)}
     else:
         print('## Development set\n')
-        groups={'All known':range(237),'Standard':range(7),'Games':range(7,37),'Original':range(37),'January':range(37,137),'February':range(137,237)}
+        groups={'All known':range(337),'Standard':range(7),'Games':range(7,37),'Original':range(37),'January':range(37,137),'February':range(137,237),'March':range(237,337)}
     for phase in ('opening','middle','ending'):
         groups[phase.title()]=[i for i,c in enumerate(cases) if c.get('phase')==phase]
     names=['Blood','chessbit fast','chessbit']
@@ -45,14 +45,14 @@ def match(data, fresh=False):
         margins=[delta[i] for i in ids]
         cells=' | '.join(f'{rate(data,n,ids):,.2f}' for n in names)
         print(f'| {key} | {sum(x>0 for x in margins)} | {margins.count(0)} | {sum(x<0 for x in margins)} | {median(margins):+.2f}% | {cells} |')
-    print('\n### March positions\n' if fresh else '\n### Known positions\n')
+    print('\n### April positions\n' if fresh else '\n### Known positions\n')
     print('Rows follow the JSON inputs in order. Lichess game numbers index the corresponding monthly archive, starting at one.\n')
     print('| # | Position | Depth | Leaves | Blood | Fast | Default | Margin |')
     print('|---:|---|---:|---:|---:|---:|---:|---:|')
     for i,c in enumerate(cases):
         label=f"Standard {i+1}" if i<7 and not fresh else f"{c.get('phase','Match')} {c['game']} ply {c['ply']}"
         if not fresh and i>=37:
-            label=('January ' if i<137 else 'February ')+label
+            label=('January ', 'February ', 'March ')[(i-37)//100]+label
         cells=' | '.join(f'{r:,.2f}' for r in rates[i])
         print(f"| {i+1} | {label} | {c['depth']} | {c['nodes']:,} | {cells} | {delta[i]:+.2f}% |")
 
@@ -67,14 +67,14 @@ inputs=Path(__file__).parent
 def positions(name):
     return json.loads((inputs/(name+'.json')).read_text())
 
-assert head['cases']==positions('original')+positions('holdout')+positions('fresh')
-assert fresh['cases']==positions('march')
+assert head['cases']==positions('original')+positions('holdout')+positions('fresh')+positions('march')
+assert fresh['cases']==positions('april')
 assert len({r['fen'].split()[0] for r in fresh['cases']})==100
 assert {r['fen'].split()[0] for r in fresh['cases']}.isdisjoint(r['fen'].split()[0] for r in head['cases'])
-table('Native field, seven passes',field,{'Standard':range(7),'Games':range(7,37),'January':range(37,137),'February':range(137,237),'March':range(237,337)})
+table('Native field, seven passes',field,{'Standard':range(7),'Games':range(7,37),'January':range(37,137),'February':range(137,237),'March':range(237,337),'April':range(337,437)})
 times={name:list(map(median,zip(*samples))) for name,samples in field['samples_ns'].items()}
 blood=times.pop('Blood')
-for label,ids in [('known',range(237)),('March',range(237,337))]:
+for label,ids in [('known',range(337)),('April',range(337,437))]:
     wins=sum(blood[i]<min(t[i] for t in times.values()) for i in ids)
     print(f'Blood had the fastest median across the entire field on {wins}/{len(ids)} {label} positions.\n')
 table('Short suite, seven passes',read('short'),{'Short':range(7)})

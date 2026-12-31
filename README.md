@@ -6,15 +6,17 @@ We built a chess library in [Blood](https://github.com/anomalyco/blood) and spen
 
 We got to 37/37. Then we tried 100 games from Lichess and lost 39 of them.
 
-A few rounds later, we had **237/237**. That told us exactly how fast our code was on the 237 positions we’d spent all that time staring at.
+A few rounds later, we had **337/337**. That told us exactly how fast our code was on the 337 positions we’d spent all that time staring at.
 
 We froze the source, picked a different month of chess games and tried another 100. We timed each position 63 times and compared our median with the faster of two chessbit builds on that position.
 
-![Blood won 34 of 34 openings, 33 of 33 middlegames and 31 of 33 endings against the faster chessbit build on each position.](launch/benchmark.png)
+![Blood won 34 of 34 openings, 31 of 33 middlegames and 33 of 33 endings against the faster chessbit build on each position.](launch/benchmark.png)
 
-**98/100.** On one thread we counted 2.64 billion legal move sequences per second across the new sample. Our closest win took 24.168 microseconds against chessbit’s 24.236.
+**98/100.** On one thread we counted 2.46 billion legal move sequences per second across the new sample.
 
-We’d love to see how long that one lasts on someone else’s CPU.
+The first time we tried this, we lost 25 of 33 endgames. This time we won all 33.
+
+One of the two losses came on move 19. White already had two queens.
 
 ## We just wanted an analysis board
 
@@ -44,18 +46,18 @@ We built this with Codex. Here’s how our prompts evolved.
 
 An extremely normal way to build a web app.
 
-## How we got from 38 million to 2.22 billion
+## How we got from 38 million to 2.23 billion
 
 We rebuilt three earlier versions with the same Blood compiler and timed them against the current one. Seven standard positions. One CPU thread. No transposition table. Each pass counts 61,910,367 legal lines.
 
 | Version | Median time | Million leaves/s |
 |---|---:|---:|
-| Mailbox board, bulk final ply | 1,620.8 ms | 38 |
-| Bitboards and grouped replies | 42.6 ms | 1,453 |
-| Specialized rook endings | 41.6 ms | 1,487 |
-| Current library | 27.9 ms | 2,220 |
+| Mailbox board, bulk final ply | 1,623.9 ms | 38 |
+| Bitboards and grouped replies | 42.6 ms | 1,452 |
+| Specialized rook endings | 42.0 ms | 1,473 |
+| Current library | 27.7 ms | 2,233 |
 
-That’s about **58×**. Each row is a working revision with multiple changes. We’ve included the [rebuild scripts and patches](bench/history/) so you can pull them apart.
+That’s about **59×**. Each row is a working revision with multiple changes. We’ve included the [rebuild scripts and patches](bench/history/) so you can pull them apart.
 
 The first version had a perfectly reasonable API for a chess app. Ask for the moves. Play one. Get a new position. Repeat.
 
@@ -214,59 +216,87 @@ The middlegame we lost had a knight and three rooks. We were recalculating the s
 | 21 · Pawn ending | 4,789 | 19.380 µs | 8.810 µs | 15.378 µs |
 | 60 · King against two pawns | 189 | 4.474 µs | 2.315 µs | 3.829 µs |
 
-That got us to [237/237](bench/RESULTS.md#development-set). Our narrowest win was 0.68%. All development data by then.
+That got us to [237/237](https://github.com/stephanvd/blood-chess/blob/1cf27a9/bench/RESULTS.md#development-set). Our narrowest win was 0.68%. All development data by then.
 
-## March gets one shot
+## What can you possibly reuse with two legal moves?
 
-We [froze the code again](https://github.com/stephanvd/blood-chess/commit/6f976fd3420ddb1e07f89c499883ef0f9956b53e). Same selection rule, next month of Lichess games. We skipped all 237 known layouts and [committed the 100 new positions and Stockfish counts](https://github.com/stephanvd/blood-chess/commit/4fda39f524a4394ce504cfab6688cbd32a154c90) before timing any of them.
+We [froze the code again](https://github.com/stephanvd/blood-chess/commit/6f976fd3420ddb1e07f89c499883ef0f9956b53e) and [picked 100 March games](https://github.com/stephanvd/blood-chess/commit/4fda39f524a4394ce504cfab6688cbd32a154c90). We [won 98](https://github.com/stephanvd/blood-chess/blob/1cf27a9/bench/RESULTS.md#march-holdout). Both losses were endgames.
 
-| March positions | Wins | Median speed margin |
+In game 9, Black’s king is on h5. It can go to h6 or g6. Those are Black’s only legal moves. We’d decided that setting up a table to group move orders was a waste of time with fewer than three choices.
+
+Then we looked at these lines.
+
+    45... Kh6 46. b3 Kh7
+    45... Kg6 46. b3 Kh7
+
+Either way, the king ends up on h7. Either way, White has 101 legal two-ply continuations. We’d been counting them twice. And b3 is just one of the moves White can play in both lines.
+
+We [lowered the cutoff](pkg/chess/routes.blood) to two.
+
+In game 325, White had a rook against a rook and a bishop. We’d written a shortcut for positions with one sliding piece on each side. But when White moves, only the white rook can pin a black piece to its king. Having a second black piece changes how many replies we need to count. It doesn’t add another way for White to pin something.
+
+We [extended the shortcut](pkg/chess/duel.blood) to handle two defending pieces. For quiet moves, we only recalculate a defender’s reach when the white rook lands on one of its rays.
+
+| March endgame | Before | After | Faster chessbit build in rematch |
+|---|---:|---:|---:|
+| Game 9 | 113.922 µs | 76.928 µs | 90.441 µs |
+| Game 325 | 452.271 µs | 355.737 µs | 420.048 µs |
+
+That got us to [337/337](bench/RESULTS.md#development-set). Our narrowest lead was 1.06%.
+
+## April gets one shot
+
+We [froze the engine](https://github.com/stephanvd/blood-chess/commit/b55fcc36161b04ec8b29013b8105dd74fd1235a5), skipped all 337 known layouts and [committed the 100 April positions and Stockfish counts](https://github.com/stephanvd/blood-chess/commit/470a148ef04615f9b138a9c1aada20eef575ddd4) before timing any of them.
+
+| April positions | Wins | Median speed margin |
 |---|---:|---:|
-| Openings, depth 4 | 34/34 | +54.21% |
-| Middlegames, depth 4 | 33/33 | +30.66% |
-| Endings, depth 5 | 31/33 | +53.82% |
-| **All new positions** | **98/100** | **+43.77%** |
+| Openings, depth 4 | 34/34 | +65.81% |
+| Middlegames, depth 4 | 31/33 | +32.30% |
+| Endings, depth 5 | 33/33 | +66.81% |
+| **All new positions** | **98/100** | **+55.07%** |
 
-That last percentage gives each position the same weight. For throughput we divided all the leaves by the median time for a complete pass. We got **2.64 billion leaves/s**. One Xeon. One thread. No transposition table. We [sampled](bench/README.md#rebuild-the-holdout) roughly equal numbers of openings, middlegames and endings. A different mix or a different CPU could change the result.
+That last percentage gives each position the same weight. For throughput we divided all the leaves by the median time for a complete pass. We got **2.46 billion leaves/s**. One Xeon. One thread. No transposition table. We [sampled](bench/README.md#rebuild-the-holdout) roughly equal numbers of openings, middlegames and endings. A different mix or a different CPU could change the result.
 
-The two losses are [positions 3 and 90](bench/RESULTS.md#march-positions). In the first one White already has a pawn on a7. So much for the part where we get to ignore promotions.
+The two losses are [positions 2 and 5](bench/RESULTS.md#april-positions). In game 4, White has queens on f8 and g6, Black’s king is on e6 and it’s White’s turn. Four plies deep, there are 2,284,065 lines. We lost by 1.55%.
+
+In game 18, the gap was 721 nanoseconds. We’ve learned how much to trust a lead like that.
 
 ## The browser had other ideas
 
 When we put the new native numbers next to the [short WebAssembly benchmark](bench/RESULTS.md#short-suite-seven-passes), we had a problem. Under Node, the January build did [623 million leaves/s](https://github.com/stephanvd/blood-chess/blob/95afbee/bench/RESULTS.md#short-suite-seven-passes). The February build did [386 million](https://github.com/stephanvd/blood-chess/blob/3c687cc/bench/RESULTS.md#short-suite-seven-passes). We’d made the server faster and our WebAssembly benchmark slower.
 
-We were asking Blood to make the smallest possible module. We switched the perft build from `--opt z` to `--opt 2` and kept full link-time optimization. The same short test reached **674 million leaves/s**.
+We were asking Blood to make the smallest possible module. We switched the perft build from `--opt z` to `--opt 2` and kept full link-time optimization. The same short test reached [674 million leaves/s in March](https://github.com/stephanvd/blood-chess/blob/1cf27a9/bench/RESULTS.md#short-suite-seven-passes) and **670 million** in April.
 
 We wanted to know what happened after the runtime had a chance to optimize the code. So we [rebuilt the old versions](bench/wasm.cjs) and ran the same seven positions in isolation in Node and Chromium. After 32 warmup passes, the two older builds were much closer. In Chromium our current source did 936 million leaves/s with the size setting and **1.34 billion** with the speed setting.
 
-The bill came to 141,017 bytes for the new module, up from 60,133 bytes in February. That’s an uncompressed benchmark binary. We’d still measure download time and first interaction on a phone before picking flags for the whole app.
+The bill came to 141,480 bytes for the new module, up from 60,133 bytes in February. That’s an uncompressed benchmark binary. We’d still measure download time and first interaction on a phone before picking flags for the whole app.
 
-## How long did that 68-nanosecond lead last?
+## Does it hold up against the rest of the field?
 
-One more benchmark.
+We ran all 437 positions again, this time with ten builds and seven timed passes. Here’s the throughput in millions of legal lines per second. “Games” is 30 positions from Kasparov–Deep Blue. Stockfish pays for the round trip through its UCI interface, including printing a count for each root move.
 
-We ran all 337 positions again, this time with ten builds and seven timed passes. Here’s the throughput in millions of legal lines per second. “Games” is 30 positions from Kasparov–Deep Blue. Stockfish pays for the round trip through its UCI interface, including printing a count for each root move.
+| Build | Standard | Games | January | February | March | April |
+|---|---:|---:|---:|---:|---:|---:|
+| Blood | 2,067.85 | 2,610.24 | 2,469.13 | 2,428.26 | 2,650.45 | 2,433.79 |
+| chessbit fast | 1,363.42 | 1,902.47 | 1,540.00 | 1,616.54 | 1,664.98 | 1,550.19 |
+| chessbit | 1,332.67 | 1,857.81 | 1,525.44 | 1,604.59 | 1,631.30 | 1,550.29 |
+| Gigantua | 1,014.13 | 1,317.67 | 1,166.04 | 1,175.95 | 1,231.25 | 1,161.70 |
+| MPerft null | 683.51 | 945.34 | 612.57 | 711.77 | 683.72 | 637.46 |
+| MPerft bulk | 604.42 | 757.06 | 524.17 | 613.07 | 631.01 | 571.57 |
+| GigaChess | 651.70 | 872.02 | 712.91 | 737.25 | 767.30 | 725.14 |
+| cozy-chess | 408.86 | 537.33 | 418.45 | 440.88 | 459.54 | 421.37 |
+| Shakmaty | 174.40 | 238.12 | 196.45 | 209.55 | 216.43 | 207.57 |
+| Stockfish 19 | 125.36 | 154.99 | 127.84 | 137.79 | 138.53 | 125.96 |
 
-| Build | Standard | Games | January | February | March |
-|---|---:|---:|---:|---:|---:|
-| Blood | 2,216.38 | 2,728.40 | 2,438.29 | 2,382.04 | 2,615.43 |
-| chessbit fast | 1,330.89 | 1,857.30 | 1,492.70 | 1,605.60 | 1,679.69 |
-| chessbit | 1,336.02 | 1,858.57 | 1,547.58 | 1,586.73 | 1,666.77 |
-| Gigantua | 1,024.14 | 1,327.51 | 1,157.60 | 1,178.62 | 1,246.92 |
-| MPerft null | 677.32 | 938.57 | 619.27 | 737.23 | 716.46 |
-| MPerft bulk | 605.54 | 776.82 | 552.56 | 629.46 | 630.50 |
-| GigaChess | 658.88 | 877.54 | 715.60 | 742.53 | 772.47 |
-| cozy-chess | 406.52 | 542.26 | 419.53 | 451.01 | 463.37 |
-| Shakmaty | 182.61 | 238.06 | 203.56 | 206.23 | 213.81 |
-| Stockfish 19 | 130.40 | 154.75 | 129.27 | 138.52 | 136.22 |
+We had the highest throughput in each column. On individual positions we came first in **335/337** on the development set and **98/100** in April.
 
-We had the highest throughput in each column. On individual positions we came first in **236/237** on the development set and **97/100** in March. The two results that flipped were January game 251 and March game 269. That second one was our 68-nanosecond win. This time chessbit beat us by 102 nanoseconds.
+We also tried [turning on a cache](bench/RESULTS.md#serial-cache-five-passes). From the starting position at depth seven, throughput dropped from 3.69 billion leaves/s to 3.23 billion. On that tree, reusing whole subtrees cost us more than it saved.
 
-We also tried [turning on a cache](bench/RESULTS.md#serial-cache-five-passes). From the starting position at depth seven we went from 3.56 billion leaves/s to 3.27 billion. On that tree, reusing whole subtrees cost us more than it saved.
+The same two April middlegames beat us again. The results that flipped were both from Kasparov–Deep Blue. Game four, ply 74. And of course, game three, ply 79. Our old friend from the 151-nanosecond loss.
 
-If you’ve got a different CPU, we’d love to see [your numbers](bench/README.md#match-and-field). Especially for game 269.
+If you’ve got a different CPU, we’d love to see [your numbers](bench/README.md#match-and-field). Especially for game three.
 
-[Install the library](docs/API.md) · [Reproduce the benchmark](bench/README.md) · [Inspect all 337 results](bench/RESULTS.md) · [Raw timings](bench/runs/)
+[Install the library](docs/API.md) · [Reproduce the benchmark](bench/README.md) · [Inspect all 437 results](bench/RESULTS.md) · [Raw timings](bench/runs/)
 
 ---
 

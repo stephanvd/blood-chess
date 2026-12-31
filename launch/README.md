@@ -2,37 +2,37 @@
 
 Use after the repository is public. Attach [the 1600 × 900 card](benchmark.png) to the standalone post or the first post of the thread.
 
-**Alt text** — Each block is one unseen position. Blood beat the faster chessbit build in 34 of 34 openings, 33 of 33 middlegames and 31 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
+**Alt text** — Each block is one unseen position. Blood beat the faster chessbit build in 34 of 34 openings, 31 of 33 middlegames and 33 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
 
 ## Standalone post
 
-I built a chess library in Blood. 2.64 billion legal move sequences/sec on one thread.
+We built a chess library in Blood. 2.46 billion legal move sequences/sec on one thread.
 
-It beat chessbit on all 237 positions I’d optimized for.
+It beat chessbit on all 337 positions we’d optimized for.
 
-So I froze the code and tried 100 new ones.
+So we froze the code and tried 100 new ones.
 
-98 wins. Both losses were endgames.
+98 wins. Both losses were middlegames.
 
 https://github.com/stephanvd/blood-chess
 
 ## Thread
 
-**1/7** I wanted to build a chess analysis board. I ended up trying to beat a C++ chess move generator on every position in my benchmark.
+**1/7** We wanted to build a chess analysis board. We ended up trying to beat a C++ chess move generator on every position in our benchmark.
 
-I got to 37/37.
+We got to 37/37.
 
-Then I tried 100 games from Lichess and lost 39 of them.
-
----
-
-**2/7** Stockfish tells me which move is good. My library tells me which moves are legal.
-
-Seven plies from the starting position there are exactly 3,195,901,860 legal sequences. That gives me a fantastic test. One missing line and I know I broke something.
+Then we tried 100 games from Lichess and lost 39 of them.
 
 ---
 
-**3/7** My prompts to Codex got shorter.
+**2/7** Stockfish tells us which move is good. Our library tells us which moves are legal.
+
+Seven plies from the starting position there are exactly 3,195,901,860 legal sequences. That gives us a fantastic test. One missing line and we know we broke something.
+
+---
+
+**3/7** Our prompts to Codex got shorter.
 
 “Go for 100 million”
 
@@ -42,7 +42,7 @@ Seven plies from the starting position there are exactly 3,195,901,860 legal seq
 
 “Beat chessbit”
 
-My favorite shortcut involves two knights and a pawn.
+Our favorite shortcut involves two knights and a pawn.
 
 ---
 
@@ -54,35 +54,36 @@ My favorite shortcut involves two knights and a pawn.
 
 Same board. Same player to move. Both paths count.
 
-There are 669 ways to play the next two plies. I count them once, multiply by two and move on. No transposition table.
+There are 669 ways to play the next two plies. We count them once, multiply by two and move on. No transposition table.
 
 ---
 
-**5/7** I got to 137/137. I tried another month of Lichess games and lost three.
+**5/7** We lost 25 of 33 endgames in January. By March we were down to two losses.
 
-One was a king against a king and two pawns. My code took 4.474 µs.
+One had just two legal moves. We’d been skipping the shortcut on positions like that.
 
-I stopped allocating strings for every rank and piece and gave pawn endings their own counter.
+45... Kh6 46. b3 Kh7
+45... Kg6 46. b3 Kh7
 
-2.315 µs.
+Same board. 101 continuations. Oops.
 
 ---
 
-**6/7** That got me to 237/237 on my development set.
+**6/7** We fixed both losses. 337/337.
 
-I froze the code, sampled 100 March games and committed the Stockfish counts before timing anything.
+Then we froze the code, sampled 100 April games and committed the Stockfish counts before timing anything.
 
 34/34 openings
 
-33/33 middlegames
+31/33 middlegames
 
-31/33 endings
+33/33 endings
 
 ---
 
-**7/7** My closest win was 68 nanoseconds. I ran a shorter benchmark on the same machine and lost that position by 102.
+**7/7** One loss was by 721 nanoseconds. In the other game, White already had two queens on move 19.
 
-I put the Blood source, benchmark drivers and raw timings online. I’d love to see a run on your machine.
+We put the Blood source, benchmark drivers and raw timings online. We’d love to see a run on your machine.
 
 https://github.com/stephanvd/blood-chess
 

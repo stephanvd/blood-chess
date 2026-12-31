@@ -3,7 +3,7 @@
 The package is named `chess`. It has no package dependencies and requests no capabilities. With [Blood 0.0.28](https://github.com/anomalyco/blood) installed, run this inside your own Blood package to pin the benchmark version.
 
 ```sh
-blood pkg add github:stephanvd/blood-chess@6f976fd3420ddb1e07f89c499883ef0f9956b53e --path pkg/chess --name chess
+blood pkg add github:stephanvd/blood-chess@b55fcc36161b04ec8b29013b8105dd74fd1235a5 --path pkg/chess --name chess
 ```
 
 Add this test under your package namespace and run `blood test`.
