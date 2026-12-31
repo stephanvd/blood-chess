@@ -6,15 +6,15 @@ I built a chess library in [Blood](https://github.com/anomalyco/blood) and spent
 
 I got to 37/37. Then I tried 100 games from Lichess and lost 39 of them.
 
-So I fixed the slow cases until I had **137/137**. Twice.
+After a few rounds of this I had **237/237**. Which told me exactly how fast my code was on the 237 positions I’d spent all that time staring at.
 
-At that point I knew exactly how fast my code was on the 137 positions I’d spent all that time staring at.
+I froze the source, picked a different month of chess games and tried another 100. I timed each position 63 times and compared my median with the faster of two chessbit builds on that position.
 
-I froze the source, picked a different month of chess games and tried another 100.
+![Blood won 34 of 34 openings, 33 of 33 middlegames and 31 of 33 endings against the faster chessbit build on each position.](launch/benchmark.png)
 
-![Blood won 34 of 34 openings, 32 of 33 middlegames and 31 of 33 endings against the faster chessbit build on each position.](launch/benchmark.png)
+**98/100.** On one thread I counted 2.64 billion legal move sequences per second across the new sample. My closest win took 24.168 microseconds against chessbit’s 24.236.
 
-**97/100.** On one thread, the library counted 2.43 billion legal move sequences per second across the new sample. One of the three losses took 4.474 microseconds. I’ll come back to that one.
+I’d love to see how long that one lasts on someone else’s CPU.
 
 ## I just wanted an analysis board
 
@@ -44,18 +44,18 @@ I built this with Codex. Here’s the actual progression of my prompts.
 
 An extremely normal way to build a web app.
 
-## How I got from 38 million to 2.23 billion
+## How I got from 38 million to 2.22 billion
 
 I rebuilt three earlier versions with the same Blood compiler and timed them against the current one. Seven standard positions. One CPU thread. No transposition table. Each pass counts 61,910,367 legal lines.
 
 | Version | Median time | Million leaves/s |
 |---|---:|---:|
-| Mailbox board, bulk final ply | 1,637.3 ms | 38 |
-| Bitboards and grouped replies | 42.5 ms | 1,456 |
-| Specialized rook endings | 41.4 ms | 1,495 |
-| Current library | 27.8 ms | 2,231 |
+| Mailbox board, bulk final ply | 1,620.8 ms | 38 |
+| Bitboards and grouped replies | 42.6 ms | 1,453 |
+| Specialized rook endings | 41.6 ms | 1,487 |
+| Current library | 27.9 ms | 2,220 |
 
-That’s about **59×**. Each row is a working revision with multiple changes. I’ve included the [rebuild scripts and patches](bench/history/) so you can pull them apart.
+That’s about **58×**. Each row is a working revision with multiple changes. I’ve included the [rebuild scripts and patches](bench/history/) so you can pull them apart.
 
 The first version had a perfectly reasonable API for a chess app. Ask for the moves. Play one. Get a new position. Repeat.
 
@@ -190,66 +190,83 @@ With five plies left, I [group legal three-move prefixes](pkg/chess/routes.blood
 
 The tricky bit is deciding what can safely disappear. A capture on the intermediate square leaves a piece missing. A double pawn push might allow en passant. I send those cases down the regular path. The temporary storage holds routes and their multiplicities. I never look up a previously computed subtree score.
 
-By now January had become part of my development set. I beat both chessbit builds on all 137 positions in [one full run](bench/runs/pre-freeze.json) and [again from the final source](bench/runs/match.json). The narrowest lead in the second run was 1.87%.
+By now January had become part of my development set. I beat both chessbit builds on all 137 positions in [one full run](bench/runs/pre-freeze.json) and [again after adding the tests](https://github.com/stephanvd/blood-chess/blob/3c687cc/bench/runs/match.json). The narrowest lead in the second run was 1.87%.
 
-Here’s how much the depth matters. On the same 33 January endings I now won 33/33 at depth five and [21/33 at depth four](bench/runs/endings.json). At four plies the route grouping never runs.
+Here’s how much the depth matters. On the same 33 January endings that version won 33/33 at depth five and [21/33 at depth four](https://github.com/stephanvd/blood-chess/blob/3c687cc/bench/runs/endings.json). At four plies the route grouping never runs.
 
-## February gets one shot
+## I lost by 497 nanoseconds
 
-I [froze the code again](https://github.com/stephanvd/blood-chess/commit/ee168a83a752456f2f7e306402361d7b585d9e9f). Same selection rule, next month of Lichess games. I skipped every known board layout and [committed the 100 new positions and Stockfish counts](https://github.com/stephanvd/blood-chess/commit/30c03448ca8f34ca5e9c6296d94d8b353f5632e4) before timing any of them.
+For February I [froze the source](https://github.com/stephanvd/blood-chess/commit/ee168a83a752456f2f7e306402361d7b585d9e9f) and took 100 new positions. [I won 97](https://github.com/stephanvd/blood-chess/blob/3c687cc/bench/RESULTS.md#february-holdout).
 
-| February positions | Wins | Median speed margin |
+My favorite loss was game 207. White has a king on c6 and pawns on a6 and b6. Black has a king on a8 and exactly one legal move. Five plies deep, there are 189 lines.
+
+I took 4.474 µs against chessbit’s 3.977.
+
+For 189 lines, even the time I spend reading the board matters. My [FEN parser](pkg/chess/fen.blood) was splitting the board into eight strings and making another little string for every piece just to check that it was a valid letter. Now I read the placement in one pass.
+
+I also stopped building a table of move orders when the only pieces are kings and pawns. A pawn can’t move backward. A king can’t uncover a rook attack if there’s no rook. My [pawn counter](pkg/chess/pawn_race.blood) carries two sets of pawns, both king squares, the side to move and the en passant square. The instant a pawn promotes I hand the position back to the full generator.
+
+The middlegame I lost had a knight and three rooks. In those positions I was recalculating the same attacks so often that the general reply plan was faster. I changed when I use it.
+
+| February losses | Leaves | Before | After | Faster chessbit build in rematch |
+|---|---:|---:|---:|---:|
+| 11 · Middlegame | 304,340 | 214.851 µs | 147.587 µs | 194.595 µs |
+| 21 · Pawn ending | 4,789 | 19.380 µs | 8.810 µs | 15.378 µs |
+| 60 · King against two pawns | 189 | 4.474 µs | 2.315 µs | 3.829 µs |
+
+That got me to [237/237](bench/RESULTS.md#development-set). My narrowest win was 0.68%. All development data by then.
+
+## March gets one shot
+
+I [froze the code again](https://github.com/stephanvd/blood-chess/commit/6f976fd3420ddb1e07f89c499883ef0f9956b53e). Same selection rule, next month of Lichess games. I skipped all 237 known layouts and [committed the 100 new positions and Stockfish counts](https://github.com/stephanvd/blood-chess/commit/4fda39f524a4394ce504cfab6688cbd32a154c90) before timing any of them.
+
+| March positions | Wins | Median speed margin |
 |---|---:|---:|
-| Openings, depth 4 | 34/34 | +61.72% |
-| Middlegames, depth 4 | 32/33 | +30.38% |
-| Endings, depth 5 | 31/33 | +60.01% |
-| **All new positions** | **97/100** | **+48.16%** |
+| Openings, depth 4 | 34/34 | +54.21% |
+| Middlegames, depth 4 | 33/33 | +30.66% |
+| Endings, depth 5 | 31/33 | +53.82% |
+| **All new positions** | **98/100** | **+43.77%** |
 
-That last percentage gives each position the same weight. For throughput I divided all the leaves by the median time for a complete pass. I got **2.43 billion leaves/s**. One Xeon. One thread. No transposition table. I [sampled](bench/README.md#rebuild-the-holdout) roughly equal numbers of openings, middlegames and endings. A different mix or a different CPU could change the result.
+That last percentage gives each position the same weight. For throughput I divided all the leaves by the median time for a complete pass. I got **2.64 billion leaves/s**. One Xeon. One thread. No transposition table. I [sampled](bench/README.md#rebuild-the-holdout) roughly equal numbers of openings, middlegames and endings. A different mix or a different CPU could change the result.
 
-## How does it compare?
+The two losses are [positions 3 and 90](bench/RESULTS.md#march-positions). In the first one White already has a pawn on a7. So much for the part where I get to ignore promotions.
 
-I ran a separate seven-pass comparison against the full field. I got the same 137 wins on known positions and the same three losses in February. Here are the aggregate rates in millions of leaves per second. Each column uses the total leaves divided by the median time for that whole set.
+## The browser had other ideas
 
-| Build | Seven standard | 30 match positions | January | February |
-|---|---:|---:|---:|---:|
-| **blood-chess** | **2,240** | **2,820** | **2,491** | **2,454** |
-| chessbit fast | 1,370 | 1,901 | 1,555 | 1,631 |
-| chessbit default | 1,337 | 1,873 | 1,538 | 1,596 |
-| Gigantua | 1,024 | 1,330 | 1,157 | 1,189 |
-| MPerft null | 690 | 950 | 619 | 742 |
-| GigaChess | 658 | 872 | 718 | 742 |
-| MPerft bulk | 608 | 783 | 555 | 628 |
+When I put the new native numbers next to the [short WebAssembly benchmark](bench/RESULTS.md#short-suite-seven-passes), I had a problem. Under Node, the January build did [623 million leaves/s](https://github.com/stephanvd/blood-chess/blob/95afbee/bench/RESULTS.md#short-suite-seven-passes). The February build did [386 million](https://github.com/stephanvd/blood-chess/blob/3c687cc/bench/RESULTS.md#short-suite-seven-passes). I’d made the server faster and my WebAssembly benchmark slower.
 
-I also timed general-purpose libraries and a playing engine on the same inputs.
+I was asking Blood to make the smallest possible module. I switched the perft build from `--opt z` to `--opt 2` and kept full link-time optimization. The same short test reached **674 million leaves/s**.
 
-| Build | Seven standard | 30 match positions | January | February |
-|---|---:|---:|---:|---:|
-| cozy-chess | 411 | 540 | 423 | 453 |
-| Shakmaty | 184 | 239 | 205 | 209 |
-| Stockfish 19 via UCI | 132 | 156 | 130 | 138 |
+I wanted to know what happened after the runtime had a chance to optimize the code. So I [rebuilt the old versions](bench/wasm.cjs) and ran the same seven positions in isolation in Node and Chromium. After 32 warmup passes, the two older builds were much closer. In Chromium my current source did 936 million leaves/s with the size setting and **1.34 billion** with the speed setting.
 
-Stockfish’s row includes command and response overhead. Stockfish also checked the counts for every position. It’s still the engine I ask to find the best move.
+The bill came to 141,017 bytes for the new module, up from 60,133 bytes in February. That’s an uncompressed benchmark binary. I’d still measure download time and first interaction on a phone before picking flags for the whole app.
 
-I put [chess.js, chessops and WebAssembly on a shorter suite](bench/RESULTS.md#short-suite-seven-passes). One regression worth calling out is WebAssembly. On that short suite I measured 386 million leaves/s, down from [623 million](https://github.com/stephanvd/blood-chess/blob/95afbee/bench/RESULTS.md#short-suite-seven-passes). I’d profile the browser build separately before shipping it to the board.
+## How long did that 68-nanosecond lead last?
 
-I tried the optional transposition table too. At depth seven from the starting position the regular counter managed 3.73 billion leaves/s. The cached version managed 3.30 billion. It uses a different traversal, so that comparison includes the cost of giving up the new route grouping. I left both the cache and the parallel counter out of the head-to-head.
+One more benchmark.
 
-## The three I lost
+I ran all 337 positions again, this time with ten builds and seven timed passes. Here’s the throughput in millions of legal lines per second. “Games” is 30 positions from Kasparov–Deep Blue. Stockfish pays for the round trip through its UCI interface, including printing a count for each root move.
 
-| February position | Leaves | Blood | Faster chessbit build |
-|---|---:|---:|---:|
-| 11 · Middlegame | 304,340 | 214.851 µs | 197.122 µs |
-| 21 · Pawn ending | 4,789 | 19.380 µs | 15.340 µs |
-| 60 · King against two pawns | 189 | 4.474 µs | 3.977 µs |
+| Build | Standard | Games | January | February | March |
+|---|---:|---:|---:|---:|---:|
+| Blood | 2,216.38 | 2,728.40 | 2,438.29 | 2,382.04 | 2,615.43 |
+| chessbit fast | 1,330.89 | 1,857.30 | 1,492.70 | 1,605.60 | 1,679.69 |
+| chessbit | 1,336.02 | 1,858.57 | 1,547.58 | 1,586.73 | 1,666.77 |
+| Gigantua | 1,024.14 | 1,327.51 | 1,157.60 | 1,178.62 | 1,246.92 |
+| MPerft null | 677.32 | 938.57 | 619.27 | 737.23 | 716.46 |
+| MPerft bulk | 605.54 | 776.82 | 552.56 | 629.46 | 630.50 |
+| GigaChess | 658.88 | 877.54 | 715.60 | 742.53 | 772.47 |
+| cozy-chess | 406.52 | 542.26 | 419.53 | 451.01 | 463.37 |
+| Shakmaty | 182.61 | 238.06 | 203.56 | 206.23 | 213.81 |
+| Stockfish 19 | 130.40 | 154.75 | 129.27 | 138.52 | 136.22 |
 
-Position 60 is my favorite. Four pieces on the board. Black has one legal move. I lost by 497 nanoseconds. At that scale I’d measure FEN parsing separately before touching the move generator again.
+I had the highest throughput in each column. On individual positions I came first in **236/237** on the development set and **97/100** in March. The two results that flipped were January game 251 and March game 269. That second one was my 68-nanosecond win. This time chessbit beat me by 102 nanoseconds.
 
-And once I do, I’ll need another month of chess games.
+I also tried [turning on a cache](bench/RESULTS.md#serial-cache-five-passes). From the starting position at depth seven I went from 3.56 billion leaves/s to 3.27 billion. On that tree, reusing whole subtrees cost me more than it saved.
 
-If you have a machine with a very different CPU, I’d love to see a run. Especially the endings.
+If you’ve got a different CPU, I’d love to see [your numbers](bench/README.md#match-and-field). Especially for game 269.
 
-[Install the library](docs/API.md) · [Reproduce the benchmark](bench/README.md) · [Inspect all 237 results](bench/RESULTS.md) · [Raw timings](bench/runs/)
+[Install the library](docs/API.md) · [Reproduce the benchmark](bench/README.md) · [Inspect all 337 results](bench/RESULTS.md) · [Raw timings](bench/runs/)
 
 ---
 

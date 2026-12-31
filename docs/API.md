@@ -3,7 +3,7 @@
 The package is named `chess`. It has no package dependencies and requests no capabilities. With [Blood 0.0.28](https://github.com/anomalyco/blood) installed, run this inside your own Blood package to pin the benchmark version.
 
 ```sh
-blood pkg add github:stephanvd/blood-chess@ee168a83a752456f2f7e306402361d7b585d9e9f --path pkg/chess --name chess
+blood pkg add github:stephanvd/blood-chess@6f976fd3420ddb1e07f89c499883ef0f9956b53e --path pkg/chess --name chess
 ```
 
 Add this test under your package namespace and run `blood test`.
@@ -31,7 +31,7 @@ test "play e4" {
 
 `p.legal_count()` counts the next moves. `p.perft(depth)` counts legal lines exactly that many plies long, ignoring draw claims. It uses checked 64-bit totals. Keep depths within the counter's range. A terminal position contributes zero at positive depth, and every position contributes one at depth zero.
 
-At five plies remaining, the serial traversal can group legal three-move prefixes by their middle move and count equivalent routes together. This uses temporary, call-local storage. It never keeps completed subtree counts.
+At five plies remaining, the serial traversal can group legal three-move prefixes by their middle move and count equivalent routes together. This uses temporary, call-local storage. It never keeps completed subtree counts. In pure pawn endings it skips the route table and tracks only the two kings, pawns, side to move and en passant target until promotion.
 
 `p.perft_cached(depth)` is a separate serial entry point. Its bounded table is local to one call. To split work by subtree, use the task pool with a caller that can provide scheduling.
 

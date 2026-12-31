@@ -2,17 +2,17 @@
 
 Use after the repository is public. Attach [the 1600 × 900 card](benchmark.png) to the standalone post or the first post of the thread.
 
-**Alt text** — Each block is one unseen position. Blood beat the faster chessbit build in 34 of 34 openings, 32 of 33 middlegames and 31 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
+**Alt text** — Each block is one unseen position. Blood beat the faster chessbit build in 34 of 34 openings, 33 of 33 middlegames and 31 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
 
 ## Standalone post
 
-I built a chess library in Blood. It counts 2.43 billion legal move sequences/sec on one thread.
+I built a chess library in Blood. 2.64 billion legal move sequences/sec on one thread.
 
-It beat chessbit on all 137 positions I’d optimized for.
+It beat chessbit on all 237 positions I’d optimized for.
 
 So I froze the code and tried 100 new ones.
 
-97 wins. One loss took 4.474 µs.
+98 wins. Both losses were endgames.
 
 https://github.com/stephanvd/blood-chess
 
@@ -58,29 +58,31 @@ There are 669 ways to play the next two plies. I count them once, multiply by tw
 
 ---
 
-**5/7** I’d won just 8 of 33 endings in that first batch. If you only have a king and a knight, which of my pieces can you pin?
+**5/7** I got to 137/137. I tried another month of Lichess games and lost three.
 
-That’s a pretty short list.
+One was a king against a king and two pawns. My code took 4.474 µs.
 
-I gave sparse positions their own counting paths.
+I stopped allocating strings for every rank and piece and gave pawn endings their own counter.
+
+2.315 µs.
 
 ---
 
-**6/7** I eventually hit 137/137 twice. All development data by then.
+**6/7** That got me to 237/237 on my development set.
 
-So I froze the source, sampled a new month of Lichess games and committed the Stockfish counts before timing anything.
+I froze the code, sampled 100 March games and committed the Stockfish counts before timing anything.
 
 34/34 openings
 
-32/33 middlegames
+33/33 middlegames
 
 31/33 endings
 
 ---
 
-**7/7** One loss was a king against a king and two pawns. My code took 4.474 µs. chessbit took 3.977 µs.
+**7/7** My closest win was 68 nanoseconds. I ran a shorter benchmark on the same machine and lost that position by 102.
 
-I put the Blood source, benchmark drivers and raw timings online. I’d love to see how this behaves on another CPU.
+I put the Blood source, benchmark drivers and raw timings online. I’d love to see a run on your machine.
 
 https://github.com/stephanvd/blood-chess
 

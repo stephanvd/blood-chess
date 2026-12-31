@@ -27,13 +27,13 @@ def table(title, data, groups):
 
 def match(data, fresh=False):
     cases=data['cases']
-    assert len(cases)==(100 if fresh else 137)
+    assert len(cases)==(100 if fresh else 237)
     if fresh:
-        print('## February holdout\n')
+        print('## March holdout\n')
         groups={'Fresh':range(100)}
     else:
         print('## Development set\n')
-        groups={'All known':range(137),'Standard':range(7),'Games':range(7,37),'Original':range(37),'January':range(37,137)}
+        groups={'All known':range(237),'Standard':range(7),'Games':range(7,37),'Original':range(37),'January':range(37,137),'February':range(137,237)}
     for phase in ('opening','middle','ending'):
         groups[phase.title()]=[i for i,c in enumerate(cases) if c.get('phase')==phase]
     names=['Blood','chessbit fast','chessbit']
@@ -45,12 +45,14 @@ def match(data, fresh=False):
         margins=[delta[i] for i in ids]
         cells=' | '.join(f'{rate(data,n,ids):,.2f}' for n in names)
         print(f'| {key} | {sum(x>0 for x in margins)} | {margins.count(0)} | {sum(x<0 for x in margins)} | {median(margins):+.2f}% | {cells} |')
-    print('\n### February positions\n' if fresh else '\n### Known positions\n')
+    print('\n### March positions\n' if fresh else '\n### Known positions\n')
     print('Rows follow the JSON inputs in order. Lichess game numbers index the corresponding monthly archive, starting at one.\n')
     print('| # | Position | Depth | Leaves | Blood | Fast | Default | Margin |')
     print('|---:|---|---:|---:|---:|---:|---:|---:|')
     for i,c in enumerate(cases):
         label=f"Standard {i+1}" if i<7 and not fresh else f"{c.get('phase','Match')} {c['game']} ply {c['ply']}"
+        if not fresh and i>=37:
+            label=('January ' if i<137 else 'February ')+label
         cells=' | '.join(f'{r:,.2f}' for r in rates[i])
         print(f"| {i+1} | {label} | {c['depth']} | {c['nodes']:,} | {cells} | {delta[i]:+.2f}% |")
 
@@ -65,21 +67,36 @@ inputs=Path(__file__).parent
 def positions(name):
     return json.loads((inputs/(name+'.json')).read_text())
 
-assert head['cases']==positions('original')+positions('holdout')
-assert fresh['cases']==positions('fresh')
+assert head['cases']==positions('original')+positions('holdout')+positions('fresh')
+assert fresh['cases']==positions('march')
 assert len({r['fen'].split()[0] for r in fresh['cases']})==100
 assert {r['fen'].split()[0] for r in fresh['cases']}.isdisjoint(r['fen'].split()[0] for r in head['cases'])
-table('Native field, seven passes',field,{'Standard':range(7),'Games':range(7,37),'January':range(37,137),'February':range(137,237)})
+table('Native field, seven passes',field,{'Standard':range(7),'Games':range(7,37),'January':range(37,137),'February':range(137,237),'March':range(237,337)})
 times={name:list(map(median,zip(*samples))) for name,samples in field['samples_ns'].items()}
 blood=times.pop('Blood')
-for label,ids in [('known',range(137)),('February',range(137,237))]:
+for label,ids in [('known',range(237)),('March',range(237,337))]:
     wins=sum(blood[i]<min(t[i] for t in times.values()) for i in ids)
     print(f'Blood had the fastest median across the entire field on {wins}/{len(ids)} {label} positions.\n')
 table('Short suite, seven passes',read('short'),{'Short':range(7)})
+wasm=json.loads((runs/'wasm.json').read_text())
+assert wasm['cases']==read('short')['cases']
+nodes=sum(c['nodes'] for c in wasm['cases'])
+print('## WebAssembly in isolation\n')
+print(f"Millions of leaves per second after {wasm['warmups']} warmups, median of {wasm['rounds']} passes. Module size in uncompressed bytes. Node {wasm['node']} and Chromium {wasm['chromium']}. [All samples including warmups](runs/wasm.json)\n")
+print('| Build | Bytes | Node | Chromium |')
+print('|---|---:|---:|---:|')
+for name,result in wasm['builds'].items():
+    rates=[]
+    for runtime in ('node','chromium'):
+        samples=result[runtime][wasm['warmups']:]
+        assert len(samples)==wasm['rounds'] and min(samples)>0
+        rates.append(nodes*1000/median(samples))
+    print(f"| {name} | {result['bytes']:,} | {rates[0]:,.2f} | {rates[1]:,.2f} |")
+print()
 table('Earlier revisions, seven passes',read('history'),{'Standard':range(7)})
 table('Serial cache, five passes',read('cache'),{'Standard':range(7),'Start depth 7':[7]})
 control=read('endings')
-assert [c['fen'] for c in control['cases']]==[c['fen'] for c in head['cases'] if c.get('phase')=='ending']
+assert [c['fen'] for c in control['cases']]==[c['fen'] for c in head['cases'][:137] if c.get('phase')=='ending']
 table('January control, same endings at depth four',control,{'Endings':range(33)})
 wins=sum(rate(control,'Blood',[i])>max(rate(control,k,[i]) for k in ('chessbit','chessbit fast')) for i in range(33))
 print(f'Blood won {wins}/33 at depth four. [Individual timings](runs/endings.json)\n')
