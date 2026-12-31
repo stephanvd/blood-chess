@@ -1,5 +1,7 @@
 # Building a billion-node-per-second chess library in Blood
 
+https://github.com/user-attachments/assets/3efdaf77-2005-443b-8810-facf473681c8
+
 *Stephan van Diepen · [Use the library](docs/API.md) · [Run the benchmarks](bench/README.md) · [Every result](bench/RESULTS.md)*
 
 We built a chess library in [Blood](https://github.com/anomalyco/blood) and spent an unreasonable amount of time trying to beat [chessbit](https://github.com/thuijbregts/chessbit) on every position in our benchmark.
