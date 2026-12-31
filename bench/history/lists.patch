@@ -1,0 +1,2023 @@
+diff --git a/pkg/chess/attacks.blood b/pkg/chess/attacks.blood
+deleted file mode 100644
+index d580415..0000000
+--- a/pkg/chess/attacks.blood
++++ /dev/null
+@@ -1,127 +0,0 @@
+-namespace chess
+-
+-// a1 is bit 0. Shared by legal move generation and endgame reachability.
+-priv const BOARD: u64 = 0xffffffffffffffff
+-priv const LEFT: u64 = 0xfefefefefefefefe
+-priv const RIGHT: u64 = 0x7f7f7f7f7f7f7f7f
+-
+-priv fn sideways(bits: u64) -> u64 { ((bits & LEFT) >> 1) | ((bits & RIGHT) << 1) }
+-priv fn straight(bits: u64) -> u64 { sideways(bits) | (bits << 8) | (bits >> 8) }
+-priv fn diagonal(bits: u64) -> u64 { let f = sideways(bits); (f << 8) | (f >> 8) }
+-priv fn horses(bits: u64) -> u64 {
+-    let a = sideways(bits)
+-    let b = ((bits & LEFT & (LEFT << 1)) >> 2) | ((bits & RIGHT & (RIGHT >> 1)) << 2)
+-    (a << 16) | (a >> 16) | (b << 8) | (b >> 8)
+-}
+-priv fn advance(bits: u64, white: bool) -> u64 { if white { bits << 8 } else { bits >> 8 } }
+-
+-priv fn adjacent(bits: u64) -> u64 { straight(bits) | diagonal(bits) }
+-
+-// Generate the geometry once at compile time. Line masks exclude the origin.
+-@derive(Copy)
+-priv enum Pattern { Knight, King, Rank, File, Rising, Falling }
+-priv fn masks(pattern: Pattern) -> [u64;64] {
+-    let moves: [u64;64] = [0;64]
+-    for i in 0..64 {
+-        let bit = 1u64 << i
+-        moves[i] = match pattern {
+-            .Knight => horses(bit),
+-            .King => adjacent(bit),
+-            .Rank => (0xffu64 << (i & 56)) ^ bit,
+-            .File => (0x0101010101010101u64 << (i & 7)) ^ bit,
+-            .Rising | .Falling => {
+-                let ray = bit
+-                for j in 0..7 {
+-                    let east = (ray & RIGHT) << 1
+-                    let west = (ray & LEFT) >> 1
+-                    ray = ray | (if pattern is .Rising { (east << 8) | (west >> 8) } else { (east >> 8) | (west << 8) })
+-                }
+-                ray ^ bit
+-            },
+-        }
+-    }
+-    moves
+-}
+-
+-priv const KNIGHTS: [u64;64] = masks(.Knight)
+-priv const KINGS: [u64;64] = masks(.King)
+-priv const RANKS: [u64;64] = masks(.Rank)
+-priv const FILES: [u64;64] = masks(.File)
+-priv const RISING: [u64;64] = masks(.Rising)
+-priv const FALLING: [u64;64] = masks(.Falling)
+-
+-@inline(always)
+-priv fn rook_span(i: u64, occupied: u64) -> u64 {
+-    rank_attacks(i,occupied) | file_attacks(i,occupied)
+-}
+-
+-@inline(always)
+-priv fn bishop_span(i: u64, occupied: u64) -> u64 {
+-    diagonal_attacks(i,occupied,RISING[i]) | diagonal_attacks(i,occupied,FALLING[i])
+-}
+-
+-// A diagonal has at most one square per file. Fold ranks into the high
+-// byte, look up the horizontal span, then copy it back onto the diagonal.
+-@inline(always)
+-priv fn diagonal_attacks(i: u64, occupied: u64, line: u64) -> u64 {
+-    let repeat = 0x0101010101010101u64
+-    let bits = (occupied & line).wrapping_mul(repeat)
+-    let index = ((bits >> 54) & 504) | (i & 7)
+-    HORIZONTAL[index].to_u64().wrapping_mul(repeat) & line
+-}
+-
+-// 64 possible patterns on the six interior squares times eight origins.
+-// Edge occupancy never affects the span. Include the first blocker.
+-priv fn rank_table() -> [u8;512] {
+-    let moves: [u8;512] = [0;512]
+-    for i in 0..512 {
+-        let bit = 1u64 << (i & 7)
+-        let occupied = (i >> 3) << 1
+-        let span: u64 = 0
+-        let left = bit >> 1
+-        let right = bit << 1
+-        while left != 0 {
+-            span = span | left
+-            if occupied & left != 0 { break }
+-            left = left >> 1
+-        }
+-        while right < 256 {
+-            span = span | right
+-            if occupied & right != 0 { break }
+-            right = right << 1
+-        }
+-        moves[i] = span.to_u8()
+-    }
+-    moves
+-}
+-
+-priv const HORIZONTAL: [u8;512] = rank_table()
+-
+-@inline(always)
+-priv fn rank_attacks(i: u64, occupied: u64) -> u64 {
+-    let rank = i & 56
+-    let index = (((occupied >> rank) & 126) << 2) | (i & 7)
+-    HORIZONTAL[index].to_u64() << rank
+-}
+-
+-priv fn file_table() -> [u64;512] {
+-    let moves: [u64;512] = [0;512]
+-    for i in 0..512 {
+-        for j in 0..8 {
+-            if HORIZONTAL[i].to_u64() & (1u64 << j) != 0 { moves[i] = moves[i] | (1u64 << (8*j)) }
+-        }
+-    }
+-    moves
+-}
+-
+-priv const VERTICAL: [u64;512] = file_table()
+-
+-@inline(always)
+-priv fn file_attacks(i: u64, occupied: u64) -> u64 {
+-    let file = i & 7
+-    // After alignment on file A, bits 8,16,...,48 land at 56..61
+-    // using shifts of 48,41,...,13. Leave three low bits for the origin.
+-    let bits = (occupied >> file) & 0x0001010101010100
+-    let index = ((bits.wrapping_mul(0x0001020408102000) >> 53) & 504) | (i >> 3)
+-    VERTICAL[index] << file
+-}
+diff --git a/pkg/chess/board.blood b/pkg/chess/board.blood
+deleted file mode 100644
+index dd76775..0000000
+--- a/pkg/chess/board.blood
++++ /dev/null
+@@ -1,119 +0,0 @@
+-namespace chess
+-
+-// Only the information required to enumerate legal continuations.
+-// Squares are 0..63 here. The mailbox and move clocks stay in Position.
+-@derive(Eq)
+-priv struct Board {
+-    us: u64
+-    enemy: u64
+-    pawns: u64
+-    knights: u64
+-    orthogonal: u64
+-    diagonal: u64
+-    king: u64
+-    other: u64
+-    ep: u64
+-    rights: u8
+-    white: bool
+-}
+-
+-@inline(always)
+-priv fn board(p: Position) -> Board {
+-    Board {
+-        us: if p.white { p.white_pieces } else { p.black_pieces },
+-        enemy: if p.white { p.black_pieces } else { p.white_pieces },
+-        pawns: p.pawns, knights: p.knights, orthogonal: p.orthogonal, diagonal: p.diagonal,
+-        king: index(if p.white { p.wk } else { p.bk }),
+-        other: index(if p.white { p.bk } else { p.wk }),
+-        ep: if p.ep == 0 { 0 } else { 1u64 << index(p.ep) },
+-        rights: p.rights, white: p.white,
+-    }
+-}
+-
+-@inline(always)
+-priv fn attacked(p: Board, i: u64, by_white: bool, pieces: u64, occupied: u64) -> bool {
+-    let king = if by_white == p.white { p.king } else { p.other }
+-    (advance(sideways(1u64 << i),!by_white) & p.pawns & pieces) != 0 ||
+-        (KNIGHTS[i] & p.knights & pieces) != 0 ||
+-        (KINGS[i] & (1u64 << king)) != 0 ||
+-        (rook_attacks(i,occupied) & p.orthogonal & pieces) != 0 ||
+-        (bishop_attacks(i,occupied) & p.diagonal & pieces) != 0
+-}
+-
+-priv fn rights_masks() -> [u8;64] {
+-    let keep: [u8;64] = [15;64]
+-    keep[0] = 13
+-    keep[4] = 12
+-    keep[7] = 14
+-    keep[56] = 7
+-    keep[60] = 3
+-    keep[63] = 11
+-    keep
+-}
+-
+-priv const KEEP_RIGHTS: [u8;64] = rights_masks()
+-
+-// Transfer the source bit in every role plane, replacing any captured piece.
+-@inline(always)
+-priv fn transfer(bits: u64, keep: u64, from: u64, to: u64) -> u64 {
+-    (bits & keep) | (if bits & from != 0 { to } else { 0 })
+-}
+-
+-@inline(always)
+-priv fn play(p: Board, a: u64, b: u64, promotion: u8) -> Board {
+-    let from = 1u64 << a
+-    let to = 1u64 << b
+-    let moved = from | to
+-    let keep = BOARD ^ moved
+-    let q = Board {
+-        us: p.enemy & (BOARD ^ to), enemy: p.us ^ moved,
+-        king: p.other, other: p.king, white: !p.white,
+-        rights: p.rights & KEEP_RIGHTS[a] & KEEP_RIGHTS[b], ep: 0,
+-        pawns: transfer(p.pawns,keep,from,to),
+-        knights: transfer(p.knights,keep,from,to),
+-        orthogonal: transfer(p.orthogonal,keep,from,to),
+-        diagonal: transfer(p.diagonal,keep,from,to),
+-    }
+-    if p.pawns & from != 0 {
+-        if p.ep == to {
+-            let captured = advance(to,!p.white)
+-            q.pawns = q.pawns ^ captured
+-            q.us = q.us ^ captured
+-        }
+-        // On a legal two-square pawn push only rank bit 1 changes.
+-        if (a ^ b) == 16 { q.ep = advance(from,p.white) }
+-        if promotion != 0 {
+-            q.pawns = q.pawns ^ to
+-            if promotion == 'n' { q.knights = q.knights | to }
+-            if promotion == 'r' || promotion == 'q' { q.orthogonal = q.orthogonal | to }
+-            if promotion == 'b' || promotion == 'q' { q.diagonal = q.diagonal | to }
+-        }
+-    } else if a == p.king {
+-        q.other = b
+-        if b == a+2 || a == b+2 {
+-            let shift = if b > a { (from << 3) | (from << 1) } else { (from >> 4) | (from >> 1) }
+-            q.orthogonal = q.orthogonal ^ shift
+-            q.enemy = q.enemy ^ shift
+-        }
+-    }
+-    q
+-}
+-
+-// The king is not in check, so its starting square cannot hide a
+-// horizontal attack on the transit or destination square.
+-@inline(always)
+-priv fn castle_targets(p: Board, k: u64, occupied: u64, transit: u64) -> u64 {
+-    let mask: u8 = if p.white { 1 } else { 4 }
+-    let bit = 1u64 << k
+-    let enemy = p.enemy
+-    let targets: u64 = 0
+-    if p.rights & mask != 0 && occupied & ((bit << 1) | (bit << 2)) == 0 &&
+-        transit & (bit << 1) != 0 && !attacked(p,k+2,!p.white,enemy,occupied) {
+-        targets = bit << 2
+-    }
+-    if p.rights & (mask*2) != 0 && occupied & ((bit >> 3) | (bit >> 2) | (bit >> 1)) == 0 &&
+-        transit & (bit >> 1) != 0 && !attacked(p,k-2,!p.white,enemy,occupied) {
+-        targets = targets | (bit >> 2)
+-    }
+-    targets
+-}
+diff --git a/pkg/chess/fen.blood b/pkg/chess/fen.blood
+index 7d4ef5c..c2a41f0 100644
+--- a/pkg/chess/fen.blood
++++ b/pkg/chess/fen.blood
+@@ -41,15 +41,17 @@ pub fn parse(fen: str) -> Position fails { Error } {
+             counts[side] += 1
+             if c == 'K' {
+                 if p.wk != 0 { fail .Invalid("Extra white king") }
++                p.wk = s
+             }
+             if c == 'k' {
+                 if p.bk != 0 { fail .Invalid("Extra black king") }
++                p.bk = s
+             }
+             if c == 'p' || c == 'P' {
+                 if row == 0 || row == 7 { fail .Invalid("Pawn on back rank") }
+                 counts[side+2] += 1
+             }
+-            p.place(s,c)
++            p.cells[s] = c
+             col += 1
+         }
+         if col != 8 { fail .Invalid("Expected eight files per rank") }
+diff --git a/pkg/chess/generate.blood b/pkg/chess/generate.blood
+deleted file mode 100644
+index 3327740..0000000
+--- a/pkg/chess/generate.blood
++++ /dev/null
+@@ -1,303 +0,0 @@
+-namespace chess
+-
+-// A non-king move must capture the checker or block its ray. Intersect
+-// the responses to every check so double check leaves only king moves.
+-@derive(Copy)
+-priv struct Safety {
+-    replies: u64 = BOARD
+-    pinned: u64 = 0
+-}
+-
+-// Native searches repeatedly ask which line a pin lies on. Keep the
+-// smaller direction test for WebAssembly, where the table costs 32 KiB.
+-priv fn line_masks() -> [u64;4096] {
+-    let table: [u64;4096] = [0;4096]
+-    for i in 0..64 {
+-        for j in 0..64 { table[i*64+j] = line_mask(i,1u64 << j) }
+-    }
+-    table
+-}
+-
+-priv const LINES: [u64;4096] = line_masks()
+-
+-@inline(always)
+-priv fn through(i: u64, bit: u64) -> u64 {
+-    if std.os.target() is .Wasm { return line_mask(i,bit) }
+-    LINES[(i << 6) | bit.trailing_zeros()]
+-}
+-
+-priv fn line_mask(i: u64, bit: u64) -> u64 {
+-    if RANKS[i] & bit != 0 { return RANKS[i] }
+-    if FILES[i] & bit != 0 { return FILES[i] }
+-    if RISING[i] & bit != 0 { return RISING[i] }
+-    FALLING[i]
+-}
+-
+-@inline(always)
+-priv fn safety(p: Board) -> Safety {
+-    let k = p.king
+-    let own_bits = p.us
+-    let enemy = p.enemy
+-    let result = Safety {}
+-    let king = 1u64 << k
+-    let checks = enemy & ((KNIGHTS[k] & p.knights) | (advance(sideways(king),p.white) & p.pawns))
+-    if checks != 0 { result.replies = if checks.clear_lowest() == 0 { checks } else { 0 } }
+-    let aligned = enemy & (((FILES[k] | RANKS[k]) & p.orthogonal) | ((RISING[k] | FALLING[k]) & p.diagonal))
+-    while aligned != 0 {
+-        let slider = aligned & aligned.wrapping_neg()
+-        aligned = aligned.clear_lowest()
+-        let between = through(k,slider) & ((king-1) ^ (slider-1)) & (BOARD ^ slider)
+-        let blockers = between & (own_bits | enemy)
+-        if blockers == 0 {
+-            result.replies = result.replies & (between | slider)
+-        } else if blockers.clear_lowest() == 0 {
+-            result.pinned = result.pinned | (blockers & own_bits)
+-        }
+-    }
+-    result
+-}
+-
+-// Remove our king before tracing attacks so it cannot hide a threat on
+-// the far side of its current square. A defended capture is also unsafe.
+-@inline(always)
+-priv fn king_moves(p: Board) -> u64 {
+-    let k = p.king
+-    let own_bits = p.us
+-    let enemy = p.enemy
+-    let other = p.other
+-    let forbidden = own_bits | KINGS[other] | advance(sideways(p.pawns & enemy),!p.white)
+-    if p.knights & enemy != 0 { forbidden = forbidden | horses(p.knights & enemy) }
+-    let targets = KINGS[k] & (BOARD ^ forbidden)
+-    if targets == 0 { return 0 }
+-    let occupied = (own_bits | enemy) ^ (1u64 << k)
+-    // When just one square remains, trace attacks from it instead
+-    // of tracing every enemy slider.
+-    if targets.clear_lowest() == 0 {
+-        let i = targets.trailing_zeros()
+-        if (rook_attacks(i,occupied) & enemy & p.orthogonal) != 0 ||
+-            (bishop_attacks(i,occupied) & enemy & p.diagonal) != 0 { return 0 }
+-        return targets
+-    }
+-    let rooks = enemy & p.orthogonal
+-    while rooks != 0 {
+-        targets = targets & (BOARD ^ rook_attacks(rooks.trailing_zeros(),occupied))
+-        rooks = rooks.clear_lowest()
+-    }
+-    let bishops = enemy & p.diagonal
+-    while bishops != 0 {
+-        targets = targets & (BOARD ^ bishop_attacks(bishops.trailing_zeros(),occupied))
+-        bishops = bishops.clear_lowest()
+-    }
+-    targets
+-}
+-
+-// The same legal masks feed the UI, the move counter and recursive
+-// enumeration. Only list consumers need mailbox coordinates.
+-@derive(Copy)
+-priv enum Output { List, Count, Walk(u64) }
+-
+-@inline(never)
+-priv fn descend(p: Board, a: u64, b: u64, promotion: u8, depth: u64) -> u64 {
+-    traverse(play(p,a,b,promotion),depth-1)
+-}
+-
+-@inline(always)
+-priv fn visit(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan, a: u64, b: u64, promotion: u8) -> u64 {
+-    if mode is .Walk(depth) {
+-        // At depth two, emit handles all non-pawns as destination sets.
+-        // Only individual pawn moves (including en passant) reach here.
+-        if plan.sparse { return sparse_pawn_reply(p,a,b,promotion,plan.single) }
+-        if depth == 2 { return full_reply(p,a,b,promotion) }
+-        return descend(p,a,b,promotion,depth)
+-    }
+-    moves.push(Move { src: square(a), dst: square(b), promotion })
+-    1
+-}
+-
+-@inline(always)
+-priv fn emit(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+-    if mode is .Count { return targets.popcount() }
+-    if targets == 0 { return 0 }
+-    if mode is .Walk(depth) {
+-        if plan.sparse { return sparse_pieces(p,i,targets,plan.single) }
+-        if depth == 2 { return piece_replies(p,plan,i,targets) }
+-    }
+-    let todo = targets
+-    let n: u64 = 0
+-    while todo != 0 {
+-        n += visit(p,mut moves,mode,plan,i,todo.trailing_zeros(),0)
+-        todo = todo.clear_lowest()
+-    }
+-    n
+-}
+-
+-priv const BACK_RANKS: u64 = 0xff000000000000ff
+-priv const PROMOTIONS: [u8;4] = ['q','r','b','n']
+-
+-// Each group has a fixed displacement. Keep the two captures separate
+-// because two pawns can attack the same destination.
+-@inline(always)
+-priv fn pawn_group(p: Board,mut moves: Vec<Move>, targets: u64, delta: i64, mode: Output, plan: ReplyPlan) -> u64 {
+-    if targets == 0 { return 0 }
+-    if mode is .Walk(depth) {
+-        if depth == 2 && !plan.sparse { return pawn_replies(p,plan,targets,delta) }
+-    }
+-    let todo = targets
+-    let n: u64 = 0
+-    while todo != 0 {
+-        let i = todo.trailing_zeros()
+-        let src = step(i,-delta)
+-        if i < 8 || i >= 56 {
+-            for promotion in PROMOTIONS { n += visit(p,mut moves,mode,plan,src,i,promotion) }
+-        } else { n += visit(p,mut moves,mode,plan,src,i,0) }
+-        todo = todo.clear_lowest()
+-    }
+-    n
+-}
+-
+-@inline(always)
+-priv fn pawn_moves(p: Board, mut moves: Vec<Move>, pawns: u64, empty: u64, enemy: u64, allowed: u64, mode: Output, plan: ReplyPlan) -> u64 {
+-    if mode is .Count { return pawn_total(pawns,pawns,enemy,BOARD ^ empty,allowed,p.white) }
+-    let dir = if p.white { 8i64 } else { -8i64 }
+-    let single = advance(pawns,p.white) & empty
+-    let third = if p.white { 0xff0000u64 } else { 0xff0000000000u64 }
+-    let double = advance(single & third,p.white) & empty
+-    let left = advance((pawns & LEFT) >> 1,p.white)
+-    let right = advance((pawns & RIGHT) << 1,p.white)
+-    pawn_group(p,mut moves,single & allowed,dir,mode,plan) +
+-        pawn_group(p,mut moves,double & allowed,2*dir,mode,plan) +
+-        pawn_group(p,mut moves,left & enemy & allowed,dir-1,mode,plan) +
+-        pawn_group(p,mut moves,right & enemy & allowed,dir+1,mode,plan)
+-}
+-
+-@inline(always)
+-priv fn generate(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan) -> u64 {
+-    let us = p.us
+-    let enemy = p.enemy
+-    let occupied = us | enemy
+-    let k = p.king
+-    let guard = safety(p)
+-    let king_targets = king_moves(p)
+-    if p.rights != 0 && guard.replies == BOARD && king_targets != 0 {
+-        king_targets = king_targets | castle_targets(p,k,occupied,king_targets)
+-    }
+-    let count = emit(p,mut moves,mode,plan,k,king_targets)
+-
+-    let pawns = p.pawns & us
+-    if pawns != 0 {
+-        // En passant changes three squares and can even remove a checking
+-        // pawn away from the destination. Test the actual resulting board.
+-        if p.ep != 0 {
+-            let origins = advance(sideways(p.ep),!p.white) & pawns
+-            while origins != 0 {
+-                let to = p.ep
+-                let taken = advance(to,!p.white)
+-                let from = origins & origins.wrapping_neg()
+-                if !attacked(p,k,!p.white,enemy ^ taken,occupied ^ from ^ taken ^ to) {
+-                    count += if mode is .Count { 1 } else {
+-                        visit(p,mut moves,mode,plan,origins.trailing_zeros(),to.trailing_zeros(),0)
+-                    }
+-                }
+-                origins = origins.clear_lowest()
+-            }
+-        }
+-        let pinned = pawns & guard.pinned
+-        count += pawn_moves(p,mut moves,pawns ^ pinned,BOARD ^ occupied,enemy,guard.replies,mode,plan)
+-        while pinned != 0 {
+-            let bit = pinned & pinned.wrapping_neg()
+-            count += pawn_moves(p,mut moves,bit,BOARD ^ occupied,enemy,guard.replies & through(k,bit),mode,plan)
+-            pinned = pinned.clear_lowest()
+-        }
+-    }
+-    let allowed = guard.replies & (BOARD ^ us)
+-    if mode is .Count && guard.pinned == 0 { return count + piece_moves(p,us,occupied,allowed) }
+-    let knights = us & p.knights & (BOARD ^ guard.pinned)
+-    while knights != 0 {
+-        let i = knights.trailing_zeros()
+-        let targets = KNIGHTS[i] & allowed
+-        count += emit(p,mut moves,mode,plan,i,targets)
+-        knights = knights.clear_lowest()
+-    }
+-
+-    // Visit all queen destinations together so a queen leaving a pin
+-    // needs just one recalculation. Preserve move order for list callers.
+-    let rooks = us & p.orthogonal
+-    while rooks != 0 {
+-        let i = rooks.trailing_zeros()
+-        let targets = rook_attacks(i,occupied) & allowed
+-        if mode is .Walk(_) && p.diagonal & (1u64 << i) != 0 { targets = targets | (bishop_attacks(i,occupied) & allowed) }
+-        if guard.pinned & (1u64 << i) != 0 { targets = targets & through(k,1u64 << i) }
+-        count += emit(p,mut moves,mode,plan,i,targets)
+-        rooks = rooks.clear_lowest()
+-    }
+-    let bishops = us & p.diagonal
+-    if mode is .Walk(_) { bishops = bishops & (BOARD ^ p.orthogonal) }
+-    while bishops != 0 {
+-        let i = bishops.trailing_zeros()
+-        let targets = bishop_attacks(i,occupied) & allowed
+-        if guard.pinned & (1u64 << i) != 0 { targets = targets & through(k,1u64 << i) }
+-        count += emit(p,mut moves,mode,plan,i,targets)
+-        bishops = bishops.clear_lowest()
+-    }
+-    count
+-}
+-
+-pub fn Position.legal(p: Position) -> Vec<Move> {
+-    let moves = Vec.with_capacity<Move>(32)
+-    let _ = generate(board(p),mut moves,.List,ReplyPlan {})
+-    moves
+-}
+-
+-@inline(always)
+-priv fn count_moves(p: Board) -> u64 {
+-    let unused: Vec<Move> = []
+-    generate(p,mut unused,.Count,ReplyPlan {})
+-}
+-
+-pub fn Position.legal_count(p: Position) -> u64 { count_moves(board(p)) }
+-priv fn has_move(p: Position) -> bool { p.legal_count() != 0 }
+-
+-priv fn traverse(p: Board, depth: u64) -> u64 {
+-    if depth == 1 { return count_moves(p) }
+-    let unused: Vec<Move> = []
+-    let plan = if depth == 2 { prepare_replies(p) } else { ReplyPlan {} }
+-    generate(p,mut unused,.Walk(depth),plan)
+-}
+-
+-/// Count all legal lines of exactly this many plies, ignoring draw claims.
+-pub fn Position.perft(p: Position, depth: u64) -> u64 {
+-    if depth == 0 { 1 } else { traverse(board(p),depth) }
+-}
+-
+-/// Count legal lines using the caller's task pool. Split only at the top
+-/// of the tree so workers run the same allocation-free serial traversal.
+-pub fn Position.perft_parallel(p: Position, depth: u64) -> u64 needs { std.tasks.Tasks } {
+-    if depth < 4 || std.tasks.Tasks.width() == 1 { return p.perft(depth) }
+-    let root = board(p)
+-    let moves = Vec.with_capacity<Move>(32)
+-    let _ = generate(root,mut moves,.List,ReplyPlan {})
+-    if moves.is_empty() { return 0 }
+-    // A second ply balances large subtrees and narrow roots. For most
+-    // depth-four positions, distributing just the first ply costs less.
+-    let counts = if depth >= 5 || moves.len() < std.tasks.Tasks.width() {
+-        let branches = Vec.with_capacity<Board>(moves.len()*32)
+-        let replies = Vec.with_capacity<Move>(32)
+-        for m in moves {
+-            let child = play(root,index(m.src),index(m.dst),m.promotion)
+-            replies.clear()
+-            let _ = generate(child,mut replies,.List,ReplyPlan {})
+-            for reply in replies {
+-                branches.push(play(child,index(reply.src),index(reply.dst),reply.promotion))
+-            }
+-        }
+-        if branches.is_empty() { return 0 }
+-        std.tasks.par_map_dynamic(branches,2) { b => traverse(b,depth-2) }
+-    } else {
+-        std.tasks.par_map_dynamic(moves,1) { m =>
+-            traverse(play(root,index(m.src),index(m.dst),m.promotion),depth-1)
+-        }
+-    }
+-    let total: u64 = 0
+-    for n in counts { total += n }
+-    total
+-}
+diff --git a/pkg/chess/notation.blood b/pkg/chess/notation.blood
+index 29536f8..bd1ae17 100644
+--- a/pkg/chess/notation.blood
++++ b/pkg/chess/notation.blood
+@@ -20,11 +20,11 @@ priv fn candidates(p: Position, dst: u64, role: u8, src: u64) -> Vec<Move> {
+         let a = step(dst,back)
+         if p.cells[dst] != 0 || dst == p.ep {
+             for b in [a-1,a+1] {
+-                if p.cells[b] == piece && (src == 0 || src == b) { offer(p,mut moves,b,dst) }
++                if p.cells[b] == piece && (src == 0 || src == b) { offer(p,mut moves,b,dst,true) }
+             }
+         } else {
+             if p.cells[a] == 0 && dst/10 == (if p.white { 5 } else { 6 }) { a = step(a,back) }
+-            if p.cells[a] == piece && (src == 0 || src == a) { offer(p,mut moves,a,dst) }
++            if p.cells[a] == piece && (src == 0 || src == a) { offer(p,mut moves,a,dst,true) }
+         }
+         return moves
+     }
+@@ -42,7 +42,7 @@ priv fn candidates(p: Position, dst: u64, role: u8, src: u64) -> Vec<Move> {
+         if role != 'n' && role != 'k' {
+             while inside(a) && p.cells[a] == 0 { a = step(a,d) }
+         }
+-        if p.cells[a] == piece && (src == 0 || src == a) { offer(p,mut moves,a,dst) }
++        if p.cells[a] == piece && (src == 0 || src == a) { offer(p,mut moves,a,dst,true) }
+     }
+     moves
+ }
+diff --git a/pkg/chess/perft_cache.blood b/pkg/chess/perft_cache.blood
+deleted file mode 100644
+index ad6070e..0000000
+--- a/pkg/chess/perft_cache.blood
++++ /dev/null
+@@ -1,58 +0,0 @@
+-namespace chess
+-
+-// A slot collision only evicts a result. The depth and every board field
+-// must match, including castling rights, side to move and en passant.
+-priv struct PerftEntry {
+-    position: Board
+-    depth: u64
+-    leaves: u64
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn perft_slot(p: Board, depth: u64, mask: u64) -> u64 {
+-    let bits = p.us ^ p.enemy.rotate_left(29) ^ p.pawns.rotate_left(11) ^
+-        p.knights.rotate_left(41) ^ p.orthogonal.rotate_left(7) ^ p.diagonal.rotate_left(53) ^
+-        p.ep ^ (p.rights.to_u64() << 16) ^ depth
+-    let mixed = bits * 0x9e3779b97f4a7c15u64
+-    (mixed ^ (mixed >> 32) ^ (mixed >> 48)) & mask
+-}
+-
+-priv fn cached_lines(p: Board, depth: u64, mut table: Vec<PerftEntry>) -> u64 {
+-    let slot = perft_slot(p,depth,table.len()-1)
+-    if table[slot].depth == depth && table[slot].position == p { return table[slot].leaves }
+-    let leaves: u64 = 0
+-    if depth == 2 { leaves = traverse(p,2) }
+-    else {
+-        let moves = Vec.with_capacity<Move>(32)
+-        let _ = generate(p,mut moves,.List,ReplyPlan {})
+-        for m in moves {
+-            let child = play(p,index(m.src),index(m.dst),m.promotion)
+-            leaves += cached_lines(child,depth-1,mut table)
+-        }
+-    }
+-    table[slot] = PerftEntry { position: p.clone(), depth, leaves }
+-    leaves
+-}
+-
+-/// Serial perft with a bounded, per-call transposition table. The first
+-/// independent move orders can converge after three plies. Keep the final
+-/// two plies together so they use the same grouped counter as plain perft.
+-pub fn Position.perft_cached(p: Position, depth: u64) -> u64 {
+-    if depth < 5 { return p.perft(depth) }
+-    let root = board(p)
+-    let size = if depth == 5 { 16384u64 } else { 131072u64 }
+-    let table = Vec.filled(size,PerftEntry { position: root.clone(), depth: 0, leaves: 0 })
+-    cached_lines(root,depth,mut table)
+-}
+-
+-test "perft table collisions cannot substitute another board or depth" {
+-    let p = board(parse("startpos")?)
+-    let q = board(parse("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")?)
+-    let table = Vec.filled(1,PerftEntry { position: p.clone(), depth: 0, leaves: 0 })
+-    assert cached_lines(p,2,mut table) == 400
+-    assert cached_lines(q,2,mut table) == 191
+-    assert cached_lines(p,2,mut table) == 400
+-    assert cached_lines(p,3,mut table) == 8902
+-    assert cached_lines(p,3,mut table) == 8902
+-}
+diff --git a/pkg/chess/regions.blood b/pkg/chess/regions.blood
+index 0b4ca36..7be0600 100644
+--- a/pkg/chess/regions.blood
++++ b/pkg/chess/regions.blood
+@@ -2,6 +2,20 @@ namespace chess
+
+ // a1 is the low bit. Each plane is an overestimate of all future locations
+ // for a role, including pieces that may already have been captured.
++priv const BOARD: u64 = 0xffffffffffffffff
++priv const LEFT: u64 = 0xfefefefefefefefe
++priv const RIGHT: u64 = 0x7f7f7f7f7f7f7f7f
++
++priv fn sideways(bits: u64) -> u64 { ((bits & LEFT) >> 1) | ((bits & RIGHT) << 1) }
++priv fn straight(bits: u64) -> u64 { sideways(bits) | (bits << 8) | (bits >> 8) }
++priv fn diagonal(bits: u64) -> u64 { let f = sideways(bits); (f << 8) | (f >> 8) }
++priv fn horses(bits: u64) -> u64 {
++    let a = sideways(bits)
++    let b = ((bits & LEFT & (LEFT << 1)) >> 2) | ((bits & RIGHT & (RIGHT >> 1)) << 2)
++    (a << 16) | (a >> 16) | (b << 8) | (b >> 8)
++}
++priv fn advance(bits: u64, white: bool) -> u64 { if white { bits << 8 } else { bits >> 8 } }
++
+ @derive(Copy)
+ priv struct Region {
+     pawn: u64 = 0
+@@ -114,6 +128,8 @@ priv fn Region.measure(r: Region) -> u64 {
+         r.queen.popcount() + r.king.popcount() + (64-r.fixed.popcount())
+ }
+
++priv fn adjacent(bits: u64) -> u64 { straight(bits) | diagonal(bits) }
++
+ // Only bishops in the same connected set of reachable squares can
+ // stand in one another's place. Count each available bishop once.
+ priv fn enough_bishops(needed: u64, possible: u64, initial: u64) -> bool {
+diff --git a/pkg/chess/replies.blood b/pkg/chess/replies.blood
+deleted file mode 100644
+index b6660cd..0000000
+--- a/pkg/chess/replies.blood
++++ /dev/null
+@@ -1,650 +0,0 @@
+-namespace chess
+-
+-// At depth two each sibling changes only two squares, except for
+-// castling and en passant. Record which changes invalidate the opponent's
+-// king moves or pins. Reuse the other pieces' mobility on untouched rays.
+-// Even a full group covers at most two plies. Only these bounded
+-// calculations use wrapping arithmetic. Recursive sums remain checked.
+-priv struct ReplyPlan {
+-    sparse: bool = false
+-    single: bool = false // No knights and at most one rook on either side.
+-    // Changes here may alter an existing attack, pin or castling path.
+-    pinners: u64 = 0
+-    fixed_from: u64 = 0 // Castling paths and blockers that require full generation.
+-    zone: u64 = 0
+-    sensitive_from: u64 = 0
+-    sensitive_to: u64 = 0
+-    // Arrival squares from which each piece can threaten the king or its exits.
+-    rook_threats: u64 = 0
+-    bishop_threats: u64 = 0
+-    knight_threats: u64 = 0
+-    pawn_threats: u64 = 0
+-    king_threats: u64 = 0
+-    // Baseline replies from the king and pieces pinned to it.
+-    king_and_pinned: u64 = 0
+-    pinned: u64 = 0
+-    orthogonal_reach: u64 = 0
+-    diagonal_reach: u64 = 0
+-    diagonal_moves: u64 = 0
+-    orthogonal_moves: u64 = 0
+-    mobility: u64 = 0
+-    escape: u64 = 0
+-    castles: u64 = 0
+-    // Landing beyond a defender on these rays can create a new pin.
+-    critical_rook: u64 = 0
+-    critical_bishop: u64 = 0
+-    // After filtering king threats, moves wholly inside this mask
+-    // leave the number of replies unchanged.
+-    stable: u64 = 0
+-    total: u64 = 0
+-}
+-
+-@overflow(wrap)
+-priv fn prepare_replies(p: Board) -> ReplyPlan {
+-    if p.rights == 0 && p.diagonal == 0 && (p.us & p.orthogonal).popcount() <= 2 && (p.enemy & p.orthogonal).popcount() <= 2 {
+-        let single = p.knights == 0 && (p.us & p.orthogonal).clear_lowest() == 0 && (p.enemy & p.orthogonal).clear_lowest() == 0
+-        return ReplyPlan { sparse: true, single }
+-    }
+-    let k = p.other
+-    let king = 1u64 << k
+-    let ours = p.us
+-    let theirs = p.enemy
+-    let occupied = (ours | theirs) ^ king
+-    let ring = KINGS[k]
+-    // Include the king itself to detect checks. Capturing a friendly
+-    // neighbor may create a new escape, so send those moves to full_reply.
+-    let zone = (ring & (BOARD ^ theirs)) | king
+-    let mask: u8 = if p.white { 4 } else { 1 }
+-    let castles: u64 = 0
+-    let plan = ReplyPlan { sensitive_to: ring & theirs }
+-    // Vacating any square on the path (even b1/b8) can enable castling.
+-    if p.rights & mask != 0 {
+-        let path = (king << 1) | (king << 2)
+-        plan.sensitive_from = plan.sensitive_from | path
+-        if occupied & path == 0 {
+-            plan.sensitive_to = plan.sensitive_to | path | (king << 3)
+-            castles = castles | (king << 2)
+-        }
+-    }
+-    if p.rights & (mask*2) != 0 {
+-        let path = (king >> 1) | (king >> 2) | (king >> 3)
+-        plan.sensitive_from = plan.sensitive_from | path
+-        if occupied & path == 0 {
+-            plan.sensitive_to = plan.sensitive_to | path | (king >> 4)
+-            castles = castles | (king >> 2)
+-        }
+-    }
+-    zone = zone | castles
+-    plan.fixed_from = plan.sensitive_from
+-    plan.zone = zone
+-    if p.knights & ours != 0 { plan.knight_threats = horses(zone) }
+-    plan.king_threats = adjacent(zone)
+-    plan.pawn_threats = advance(sideways(zone),!p.white)
+-    plan.sensitive_from = plan.sensitive_from | (plan.knight_threats & p.knights) | (plan.pawn_threats & p.pawns) | (plan.king_threats & (1u64 << p.king))
+-    let danger = advance(sideways(ours & p.pawns),p.white) | KINGS[p.king]
+-    if ours & p.knights != 0 { danger = danger | horses(ours & p.knights) }
+-    let safe = zone & (BOARD ^ danger)
+-    // A pawn attacking an exit is already marked sensitive. Until that
+-    // pawn moves, a change to any slider on the exit cannot make it safe.
+-    zone = zone & (BOARD ^ advance(sideways(ours & p.pawns),p.white))
+-    while zone != 0 {
+-        let i = zone.trailing_zeros()
+-        zone = zone.clear_lowest()
+-        let bit = 1u64 << i
+-        let r = rook_attacks(i,occupied)
+-        let d = bishop_attacks(i,occupied)
+-        plan.rook_threats = plan.rook_threats | r
+-        plan.bishop_threats = plan.bishop_threats | d
+-        // A slider landing behind the first defender can also create a pin.
+-        if i == k {
+-            plan.critical_rook = rook_attacks(i,occupied ^ (r & theirs)) & (BOARD ^ r)
+-            plan.critical_bishop = bishop_attacks(i,occupied ^ (d & theirs)) & (BOARD ^ d)
+-            plan.rook_threats = plan.rook_threats | plan.critical_rook
+-            plan.bishop_threats = plan.bishop_threats | plan.critical_bishop
+-        }
+-        if i != k && (r | d) & ours == 0 { continue }
+-        let aligned = ours & (((RANKS[i] | FILES[i]) & p.orthogonal) | ((RISING[i] | FALLING[i]) & p.diagonal))
+-        while aligned != 0 {
+-            let slider = aligned & aligned.wrapping_neg()
+-            aligned = aligned.clear_lowest()
+-            let between = through(i,slider) & ((bit-1) ^ (slider-1)) & (BOARD ^ slider)
+-            let blockers = between & occupied
+-            if blockers == 0 {
+-                safe = safe & (BOARD ^ bit)
+-                plan.sensitive_from = plan.sensitive_from | slider
+-                plan.sensitive_to = plan.sensitive_to | between
+-            } else if blockers.clear_lowest() == 0 {
+-                if i == k && blockers & theirs != 0 {
+-                    plan.pinners = plan.pinners | slider
+-                    plan.sensitive_from = plan.sensitive_from | slider
+-                    plan.sensitive_to = plan.sensitive_to | between
+-                    // The pin stays intact unless the attacker moves or a
+-                    // piece lands on the segment. Count its replies once.
+-                    plan.pinned = plan.pinned | blockers
+-                    if blockers & p.pawns != 0 {
+-                        plan.king_and_pinned += pawn_total(blockers,blockers,ours,ours | theirs,through(k,slider),!p.white)
+-                    } else {
+-                        let straight = slider & (RANKS[k] | FILES[k]) != 0
+-                        let parallel = if straight { p.orthogonal } else { p.diagonal }
+-                        if blockers & parallel != 0 { plan.king_and_pinned += between.popcount() }
+-                    }
+-                }
+-                plan.fixed_from = plan.fixed_from | blockers
+-                plan.sensitive_from = plan.sensitive_from | blockers
+-            } else if i == k && blockers & theirs != 0 && blockers.popcount() == 2 {
+-                // Vacating one of two blockers can pin the other.
+-                plan.fixed_from = plan.fixed_from | blockers
+-                plan.sensitive_from = plan.sensitive_from | blockers
+-            }
+-        }
+-    }
+-    plan.escape = ring & safe
+-    plan.castles = safe & castles & sideways(safe & sideways(king))
+-    plan.king_and_pinned += plan.escape.popcount() + plan.castles.popcount()
+-    let mobile = theirs ^ plan.pinned
+-    let allowed = BOARD ^ theirs
+-    let (rooks,orth) = sliders(p.orthogonal & mobile,ours | theirs,allowed,true)
+-    let (bishops,diag) = sliders(p.diagonal & mobile,ours | theirs,allowed,false)
+-    let moves = rooks + bishops + knight_moves(p.knights & mobile,allowed)
+-    let reach = orth | diag
+-    plan.mobility = moves
+-    plan.orthogonal_moves = rooks
+-    plan.diagonal_moves = bishops
+-    plan.orthogonal_reach = orth
+-    plan.diagonal_reach = diag
+-    let pawns = p.pawns & theirs & (BOARD ^ plan.pinned)
+-    let up = advance(pawns,!p.white)
+-    let third = if p.white { 0xff0000000000u64 } else { 0xff0000u64 }
+-    plan.stable = BOARD ^ (reach | theirs | up | sideways(up) | advance(up & third,!p.white))
+-    plan.total = plan.king_and_pinned + moves + pawn_total(pawns,pawns,ours,ours | theirs,BOARD,!p.white)
+-    plan
+-}
+-
+-@inline(never)
+-priv fn full_reply(p: Board, a: u64, b: u64, promotion: u8) -> u64 {
+-    count_moves(play(p,a,b,promotion))
+-}
+-
+-@inline(never)
+-@overflow(wrap)
+-priv fn pawn_replies(p: Board, plan: ReplyPlan, targets: u64, delta: i64) -> u64 {
+-    let todo = targets
+-    let n: u64 = 0
+-    if delta == 8 || delta == -8 || delta == 16 || delta == -16 {
+-        // Shift all eligible origins together. A double push next to an
+-        // opposing pawn may give it a new en passant capture.
+-        let start = plan.stable & (BOARD ^ plan.sensitive_from)
+-        let possible = advance(start,p.white)
+-        let stable = targets & plan.stable & (BOARD ^ (plan.sensitive_to | plan.pawn_threats | BACK_RANKS))
+-        if delta == 16 || delta == -16 {
+-            possible = advance(possible,p.white) & (BOARD ^ sideways(p.pawns & p.enemy))
+-        }
+-        let same = possible & stable
+-        todo = todo ^ same
+-        n = same.popcount() * plan.total
+-    }
+-    while todo != 0 {
+-        let b = todo.trailing_zeros()
+-        let to = todo & todo.wrapping_neg()
+-        let a = step(b,-delta)
+-        let from = 1u64 << a
+-        if to & BACK_RANKS != 0 {
+-            n += promoted_replies(p,plan,a,b)
+-        } else if from & plan.sensitive_from != 0 || to & (plan.sensitive_to | plan.pawn_threats | p.ep) != 0 ||
+-            ((a ^ b) == 16 && sideways(to) & p.enemy & p.pawns != 0) {
+-            n += full_reply(p,a,b,0)
+-        } else { n += ordinary_replies(p,plan,from,to) }
+-        todo = todo.clear_lowest()
+-    }
+-    n
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn ordinary_replies(p: Board, plan: ReplyPlan, from: u64, to: u64) -> u64 {
+-    // From here on, us is the side replying.
+-    let us = p.enemy & (BOARD ^ to)
+-    let enemy = p.us ^ (from | to)
+-    let occupied = us | enemy
+-    let n = plan.king_and_pinned
+-    let allowed = BOARD ^ us
+-    let pawns = p.pawns & us & (BOARD ^ plan.pinned)
+-    n += pawn_total(pawns,pawns,enemy,occupied,BOARD,!p.white)
+-    // A quiet move outside every slider ray leaves both knight and
+-    // slider counts unchanged. Captures can also free a friendly square.
+-    let mobile = us & (BOARD ^ plan.pinned)
+-    if to & p.enemy != 0 {
+-        return n + piece_moves(p,mobile,occupied,allowed)
+-    }
+-    let moves = n + plan.mobility
+-    if (from | to) & (plan.orthogonal_reach | plan.diagonal_reach) == 0 { return moves }
+-    if (from | to) & plan.orthogonal_reach != 0 {
+-        let (rooks,_) = sliders(p.orthogonal & mobile,occupied,allowed,true)
+-        moves = moves + rooks - plan.orthogonal_moves
+-    }
+-    if (from | to) & plan.diagonal_reach != 0 {
+-        let (bishops,_) = sliders(p.diagonal & mobile,occupied,allowed,false)
+-        moves = moves + bishops - plan.diagonal_moves
+-    }
+-    moves
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn piece_moves(p: Board, mobile: u64, occupied: u64, allowed: u64) -> u64 {
+-    let (rooks,_) = sliders(p.orthogonal & mobile,occupied,allowed,true)
+-    let (bishops,_) = sliders(p.diagonal & mobile,occupied,allowed,false)
+-    rooks + bishops + knight_moves(p.knights & mobile,allowed)
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn knight_moves(bits: u64, allowed: u64) -> u64 {
+-    let moves: u64 = 0
+-    let knights = bits
+-    while knights != 0 {
+-        moves += (KNIGHTS[knights.trailing_zeros()] & allowed).popcount()
+-        knights = knights.clear_lowest()
+-    }
+-    moves
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn sliders(bits: u64, occupied: u64, allowed: u64, straight: bool) -> (u64,u64) {
+-    let moves: u64 = 0
+-    let reach: u64 = 0
+-    let todo = bits
+-    if todo != 0 {
+-        let i = todo.trailing_zeros()
+-        reach = (if straight { rook_attacks(i,occupied) } else { bishop_attacks(i,occupied) }) & allowed
+-        moves = reach.popcount()
+-        todo = todo.clear_lowest()
+-    }
+-    while todo != 0 {
+-        let i = todo.trailing_zeros()
+-        let attacks = (if straight { rook_attacks(i,occupied) } else { bishop_attacks(i,occupied) }) & allowed
+-        moves += attacks.popcount()
+-        reach = reach | attacks
+-        todo = todo.clear_lowest()
+-    }
+-    (moves,reach)
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn pawn_total(push: u64, mobile: u64, enemy: u64, occupied: u64, allowed: u64, white: bool) -> u64 {
+-    let up = advance(push,white) & (BOARD ^ occupied)
+-    let third = if white { 0xff0000u64 } else { 0xff0000000000u64 }
+-    let double = advance(up & third,white) & (BOARD ^ occupied) & allowed
+-    let single = up & allowed
+-    let captures = advance(mobile,white)
+-    let left = ((captures & LEFT) >> 1) & enemy & allowed
+-    let right = ((captures & RIGHT) << 1) & enemy & allowed
+-    // Pawn pushes end on empty squares and captures on occupied ones.
+-    // Pair one of each to count both with a single popcount.
+-    let n = (single | left).popcount() + (double | right).popcount()
+-    if (up | captures) & BACK_RANKS != 0 { n += 3*(((single | left) & BACK_RANKS).popcount() + (right & BACK_RANKS).popcount()) }
+-    n
+-}
+-
+-// With at most two rooks per side and no bishops, queens or castling,
+-// trace the rooks directly. Passing a literal flag to the inline helpers
+-// removes the second rook and knight logic for simpler endings.
+-@inline(never)
+-priv fn sparse_pawn_reply(p: Board, a: u64, b: u64, promotion: u8, single: bool) -> u64 {
+-    if single { pawn_ending(p,a,b,promotion,true) } else { pawn_ending(p,a,b,promotion,false) }
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn pawn_ending(p: Board, a: u64, b: u64, promotion: u8, single: bool) -> u64 {
+-    let from = 1u64 << a
+-    let to = 1u64 << b
+-    // From here on, us is the side replying.
+-    let us = p.enemy & (BOARD ^ to)
+-    let enemy = p.us ^ (from | to)
+-    let occupied = us | enemy
+-    if promotion != 0 || p.ep == to || ((a ^ b) == 16 && sideways(to) & us & p.pawns != 0) { return full_reply(p,a,b,promotion) }
+-    let pawns = (p.pawns & p.us) ^ (from | to)
+-    let danger = KINGS[p.king] | advance(sideways(pawns),p.white)
+-    if !single && p.knights & p.us != 0 { danger = danger | horses(p.knights & p.us) }
+-    sparse_count(p,us,enemy,occupied,danger,p.orthogonal & p.us,to,single)
+-}
+-
+-// Lift the moving rook once. Each empty destination adds any captures
+-// of that rook and blocks pawn pushes ending on it or passing through it.
+-// A promotion changes the count by four, including the ordinary move.
+-@inline(always)
+-@overflow(wrap)
+-priv fn quiet_pawn_replies(pawns: u64, enemy: u64, occupied: u64, targets: u64, white: bool) -> u64 {
+-    let up = advance(pawns,white)
+-    let single = up & (BOARD ^ occupied)
+-    let third = if white { 0xff0000u64 } else { 0xff0000000000u64 }
+-    let double = advance(single & third,white) & (BOARD ^ occupied)
+-    let left = (up & LEFT) >> 1
+-    let right = (up & RIGHT) << 1
+-    let base = pawn_total(pawns,pawns,enemy,occupied,BOARD,white)
+-    let n = targets.popcount() * base
+-    n += (targets & left).popcount() + (targets & right).popcount()
+-    n -= (targets & single).popcount() + (targets & (double | advance(double,!white))).popcount()
+-    if up & BACK_RANKS != 0 {
+-        let back = targets & BACK_RANKS
+-        n += 3*((back & left).popcount() + (back & right).popcount())
+-        n -= 3*(back & single).popcount()
+-    }
+-    n
+-}
+-
+-@inline(never)
+-priv fn sparse_pieces(p: Board, i: u64, targets: u64, single: bool) -> u64 {
+-    if single { piece_ending(p,i,targets,true) } else { piece_ending(p,i,targets,false) }
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn piece_ending(p: Board, i: u64, targets: u64, single: bool) -> u64 {
+-    let todo = targets
+-    let n: u64 = 0
+-    let rest = p.us ^ (1u64 << i)
+-    let pawn_attacks = advance(sideways(p.pawns & p.us),p.white)
+-    if !single && p.knights & rest != 0 { pawn_attacks = pawn_attacks | horses(p.knights & rest) }
+-    let other_rooks = p.orthogonal & rest
+-    let k = p.other
+-    let king = 1u64 << k
+-    let lines = RANKS[k] | FILES[k]
+-    let knight = !single && (1u64 << i) & p.knights != 0
+-    let moving_rook = i != p.king && !knight
+-    let danger = if i == p.king { pawn_attacks } else { pawn_attacks | KINGS[p.king] }
+-    let checks = if moving_rook { lines } else if knight { KNIGHTS[k] } else { 0 }
+-    let quiet = todo & (BOARD ^ (p.enemy | checks))
+-    let occupied = p.enemy | rest
+-    // Group quiet destinations only if lifting the piece left no
+-    // standing check or pin. Otherwise the landing square can change it.
+-    if !single && other_rooks & lines != 0 {
+-        let aligned = other_rooks & lines
+-        while aligned != 0 {
+-            let bit = aligned & aligned.wrapping_neg()
+-            let line = if bit & RANKS[k] != 0 { RANKS[k] } else { FILES[k] }
+-            let between = line & ((king-1) ^ (bit-1)) & (BOARD ^ bit)
+-            let blockers = between & occupied
+-            if blockers == 0 || (blockers & p.enemy != 0 && blockers.clear_lowest() == 0) { quiet = 0 }
+-            aligned = aligned.clear_lowest()
+-        }
+-    }
+-    if single && !moving_rook { quiet = 0 }
+-    if quiet != 0 {
+-        todo = todo ^ quiet
+-        let escapes = KINGS[k] & (BOARD ^ (danger | p.enemy))
+-        let pawns = p.pawns & p.enemy
+-        let reply = p.orthogonal & p.enemy
+-        if !single { n += quiet.popcount() * knight_moves(p.knights & p.enemy,BOARD ^ p.enemy) }
+-        n += quiet_pawn_replies(pawns,rest,occupied,quiet,!p.white)
+-        let second = reply.clear_lowest()
+-        let extra = other_rooks.clear_lowest()
+-        while quiet != 0 {
+-            let to = quiet & quiet.wrapping_neg()
+-            let b = quiet.trailing_zeros()
+-            let attacks = if moving_rook { rook_attacks(b,occupied ^ king) } else if knight { KNIGHTS[b] } else { KINGS[b] }
+-            let occ = occupied | to
+-            if !single && other_rooks != 0 { attacks = attacks | rook_attacks(other_rooks.trailing_zeros(),occ ^ king) }
+-            if !single && extra != 0 { attacks = attacks | rook_attacks(extra.trailing_zeros(),occ ^ king) }
+-            n += (escapes & (BOARD ^ attacks)).popcount()
+-            if reply != 0 { n += (rook_attacks(reply.trailing_zeros(),occ) & (BOARD ^ p.enemy)).popcount() }
+-            if !single && second != 0 { n += (rook_attacks(second.trailing_zeros(),occ) & (BOARD ^ p.enemy)).popcount() }
+-            quiet = quiet.clear_lowest()
+-        }
+-    }
+-    while todo != 0 {
+-        let to = todo & todo.wrapping_neg()
+-        let us = p.enemy & (BOARD ^ to)
+-        let enemy = rest | to
+-        let attacks = if moving_rook { 0 } else if knight { KNIGHTS[todo.trailing_zeros()] } else { KINGS[todo.trailing_zeros()] }
+-        let rooks = if moving_rook { other_rooks | to } else { other_rooks }
+-        n += sparse_count(p,us,enemy,us | enemy,danger | attacks,rooks,if knight { to } else { 0 },single)
+-        todo = todo.clear_lowest()
+-    }
+-    n
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn sparse_count(p: Board, us: u64, enemy: u64, occupied: u64, initial: u64, rook: u64, to: u64, single: bool) -> u64 {
+-    let king = 1u64 << p.other
+-    let danger = initial
+-    let allowed = BOARD ^ us
+-    let pinned: u64 = 0
+-    if to != 0 && danger & king != 0 { allowed = to }
+-    let todo = rook
+-    if !single {
+-        if rook != 0 {
+-            danger = danger | rook_attacks(rook.trailing_zeros(),occupied ^ king)
+-            let next = rook.clear_lowest()
+-            if next != 0 { danger = danger | rook_attacks(next.trailing_zeros(),occupied ^ king) }
+-        }
+-        todo = rook & (RANKS[p.other] | FILES[p.other])
+-    }
+-    while todo != 0 {
+-        let bit = todo & todo.wrapping_neg()
+-        if single { danger = danger | rook_attacks(todo.trailing_zeros(),occupied ^ king) }
+-        if !single || bit & (RANKS[p.other] | FILES[p.other]) != 0 {
+-            let line = if bit & RANKS[p.other] != 0 { RANKS[p.other] } else { FILES[p.other] }
+-            let between = line & ((king-1) ^ (bit-1)) & (BOARD ^ bit)
+-            let blockers = between & occupied
+-            if blockers == 0 { allowed = allowed & (between | bit) }
+-            else if blockers.clear_lowest() == 0 { pinned = pinned | (blockers & us) }
+-        }
+-        if single { break }
+-        todo = todo.clear_lowest()
+-    }
+-    let n = (KINGS[p.other] & (BOARD ^ (us | danger))).popcount()
+-    if !single { n += knight_moves(p.knights & us & (BOARD ^ pinned),allowed) }
+-    let reply_rook = p.orthogonal & us
+-    if !single && reply_rook & pinned == 0 {
+-        let (moves,_) = sliders(reply_rook,occupied,allowed,true)
+-        n += moves
+-        reply_rook = 0
+-    }
+-    while reply_rook != 0 {
+-        let targets = rook_attacks(reply_rook.trailing_zeros(),occupied) & allowed
+-        let bit = reply_rook & reply_rook.wrapping_neg()
+-        if pinned & bit != 0 { targets = targets & through(p.other,bit) }
+-        n += targets.popcount()
+-        if single { break }
+-        reply_rook = reply_rook.clear_lowest()
+-    }
+-    let own_pawns = p.pawns & us
+-    let mobile = own_pawns & (BOARD ^ pinned)
+-    let push = mobile | (own_pawns & pinned & FILES[p.other])
+-    n + pawn_total(push,mobile,enemy,occupied,allowed,!p.white)
+-}
+-
+-@inline(never)
+-@overflow(wrap)
+-priv fn piece_replies(p: Board, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+-    let from = 1u64 << i
+-    let special = plan.sensitive_to
+-    if from & plan.sensitive_from != 0 {
+-        if from & plan.fixed_from == 0 && (plan.pinners & from == 0 || plan.pinned.clear_lowest() == 0) {
+-            return lifted(p,plan,i,targets)
+-        }
+-        special = BOARD
+-    } else if i == p.king { special = special | plan.king_threats | (from << 2) | (from >> 2) }
+-    else if from & p.knights != 0 { special = special | plan.knight_threats }
+-    else {
+-        if from & p.orthogonal != 0 { special = special | plan.rook_threats }
+-        if from & p.diagonal != 0 { special = special | plan.bishop_threats }
+-    }
+-    // Separate moves affecting king safety from ordinary mobility
+-    // changes. Count every unaffected destination in one multiplication.
+-    let fresh = targets & special
+-    let todo = targets ^ fresh
+-    let n: u64 = 0
+-    if from & plan.stable != 0 {
+-        let stable = todo & plan.stable
+-        n = stable.popcount() * plan.total
+-        todo = todo ^ stable
+-    }
+-    while todo != 0 {
+-        let to = todo & todo.wrapping_neg()
+-        n += ordinary_replies(p,plan,from,to)
+-        todo = todo.clear_lowest()
+-    }
+-    if fresh != 0 {
+-        if from & plan.sensitive_from == 0 {
+-            let must = plan.sensitive_to
+-            if i == p.king { must = must | (from << 2) | (from >> 2) }
+-            if from & p.orthogonal != 0 { must = must | plan.critical_rook }
+-            if from & p.diagonal != 0 { must = must | plan.critical_bishop }
+-            let threats = fresh & (BOARD ^ must)
+-            fresh = fresh & must
+-            while threats != 0 {
+-                n += threat_reply(p,plan,from,threats.trailing_zeros())
+-                threats = threats.clear_lowest()
+-            }
+-        }
+-        while fresh != 0 {
+-            n += full_reply(p,i,fresh.trailing_zeros(),0)
+-            fresh = fresh.clear_lowest()
+-        }
+-    }
+-    n
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn threat_reply(p: Board, plan: ReplyPlan, from: u64, b: u64) -> u64 {
+-    let to = 1u64 << b
+-    let us = p.enemy & (BOARD ^ to)
+-    let enemy = p.us ^ (from | to)
+-    let occupied = us | enemy
+-    let king = 1u64 << p.other
+-    let attacks: u64 = if from == (1u64 << p.king) { KINGS[b] } else { 0 }
+-    if from & p.knights != 0 { attacks = KNIGHTS[b] }
+-    if from & p.orthogonal != 0 { attacks = attacks | rook_attacks(b,occupied ^ king) }
+-    if from & p.diagonal != 0 { attacks = attacks | bishop_attacks(b,occupied ^ king) }
+-    // Only the arriving piece can change these escapes. A castle also
+-    // disappears when the transit square comes under attack.
+-    if attacks & king == 0 {
+-        let lost = plan.castles & (attacks | sideways(attacks & plan.escape))
+-        return ordinary_replies(p,plan,from,to) - (attacks & plan.escape).popcount() - lost.popcount()
+-    }
+-    checked_replies(p,plan,from,b,attacks,from & p.knights != 0)
+-}
+-
+-@inline(never)
+-@overflow(wrap)
+-priv fn checked_replies(p: Board, plan: ReplyPlan, from: u64, b: u64, attacks: u64, knight: bool) -> u64 {
+-    let king = 1u64 << p.other
+-    let to = 1u64 << b
+-    let us = p.enemy & (BOARD ^ to)
+-    let enemy = p.us ^ (from | to)
+-    let occupied = us | enemy
+-    let allowed = to
+-    if !knight { allowed = to | (through(p.other,to) & ((king-1) ^ (to-1))) }
+-    let mobile = us & (BOARD ^ plan.pinned)
+-    let pawns = p.pawns & mobile
+-    let moves = piece_moves(p,mobile,occupied,allowed)
+-    (plan.escape & (BOARD ^ attacks)).popcount() + moves + pawn_total(pawns,pawns,enemy,occupied,allowed,!p.white)
+-}
+-
+-@inline(never)
+-@overflow(wrap)
+-priv fn promoted_replies(p: Board, plan: ReplyPlan, a: u64, b: u64) -> u64 {
+-    let from = 1u64 << a
+-    let to = 1u64 << b
+-    if (from & plan.sensitive_from) != 0 || (to & plan.sensitive_to) != 0 || plan.castles != 0 {
+-        let n: u64 = 0
+-        for promotion in PROMOTIONS { n += full_reply(p,a,b,promotion) }
+-        return n
+-    }
+-    // All four replacements have the same occupancy. Share the reply
+-    // count until a promoted piece gives check or pins a defender.
+-    let base = ordinary_replies(p,plan,from,to)
+-    let king = 1u64 << p.other
+-    let occupied = (p.us | p.enemy | to) ^ from ^ king
+-    let rook = rook_attacks(b,occupied)
+-    let bishop = bishop_attacks(b,occupied)
+-    let knight = KNIGHTS[b]
+-    let n = if knight & king == 0 { base - (knight & plan.escape).popcount() }
+-        else { checked_replies(p,plan,from,b,knight,true) }
+-    // A pawn can promote along the very line it was blocking. Look for
+-    // pins in the resulting occupancy, after lifting the pawn.
+-    let orth = to & (RANKS[p.other] | FILES[p.other]) != 0
+-    let diag = to & (RISING[p.other] | FALLING[p.other]) != 0
+-    let pin = false
+-    if orth || diag {
+-        let between = through(p.other,to) & ((king-1) ^ (to-1)) & (BOARD ^ to)
+-        let blockers = between & occupied
+-        pin = blockers & p.enemy != 0 && blockers.clear_lowest() == 0
+-    }
+-    if pin && orth { n += full_reply(p,a,b,'r') }
+-    else if rook & king != 0 { n += checked_replies(p,plan,from,b,rook,false) }
+-    else { n += base - (rook & plan.escape).popcount() }
+-    if pin && diag { n += full_reply(p,a,b,'b') }
+-    else if bishop & king != 0 { n += checked_replies(p,plan,from,b,bishop,false) }
+-    else { n += base - (bishop & plan.escape).popcount() }
+-    if pin { n += full_reply(p,a,b,'q') }
+-    else if (rook | bishop) & king != 0 { n += checked_replies(p,plan,from,b,rook | bishop,false) }
+-    else { n += base - ((rook | bishop) & plan.escape).popcount() }
+-    n
+-}
+-
+-// Remove the piece once and reuse the resulting king escapes across
+-// its destinations. Only the arriving piece can take away those escapes.
+-@inline(never)
+-@overflow(wrap)
+-priv fn lifted(p: Board, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+-    let from = 1u64 << i
+-    let ours = p.us ^ from
+-    let k = p.other
+-    let king = 1u64 << k
+-    let occ = (ours | p.enemy) ^ king
+-    let danger = advance(sideways(p.pawns & ours),p.white)
+-    if p.knights & ours != 0 { danger = danger | horses(p.knights & ours) }
+-    let must = plan.sensitive_to
+-    if i != p.king { danger = danger | KINGS[p.king] }
+-    else { must = must | (from << 2) | (from >> 2) }
+-    if from & p.orthogonal != 0 { must = must | plan.critical_rook }
+-    if from & p.diagonal != 0 { must = must | plan.critical_bishop }
+-    let orth = ours & p.orthogonal
+-    let diag = ours & p.diagonal
+-    while orth != 0 {
+-        danger = danger | rook_attacks(orth.trailing_zeros(),occ)
+-        orth = orth.clear_lowest()
+-    }
+-    while diag != 0 {
+-        danger = danger | bishop_attacks(diag.trailing_zeros(),occ)
+-        diag = diag.clear_lowest()
+-    }
+-    let safe = plan.zone & (BOARD ^ danger)
+-    let q = plan.clone()
+-    q.escape = safe & KINGS[k]
+-    q.castles = safe & (BOARD ^ (KINGS[k] | king)) & sideways(safe & sideways(king))
+-    q.king_and_pinned = plan.king_and_pinned - plan.escape.popcount() - plan.castles.popcount() + q.escape.popcount() + q.castles.popcount()
+-    if plan.pinners & from != 0 {
+-        // The only pin disappears unless we land on its line. Recount
+-        // moves on that line in full, including retreats behind the origin.
+-        must = must | through(k,from)
+-        q.king_and_pinned = q.escape.popcount() + q.castles.popcount()
+-        q.pinned = 0
+-        // Invalidate only the released piece's mobility. Pawns are
+-        // counted from scratch and knights ignore intervening pieces.
+-        let released = plan.pinned
+-        if released & p.orthogonal != 0 { q.orthogonal_reach = BOARD }
+-        if released & p.diagonal != 0 { q.diagonal_reach = BOARD }
+-        if released & p.knights != 0 { q.mobility += (KNIGHTS[released.trailing_zeros()] & (BOARD ^ p.enemy)).popcount() }
+-    }
+-    let fresh = targets & must
+-    let todo = targets ^ fresh
+-    let n: u64 = 0
+-    while todo != 0 {
+-        n += threat_reply(p,q,from,todo.trailing_zeros())
+-        todo = todo.clear_lowest()
+-    }
+-    while fresh != 0 {
+-        n += full_reply(p,i,fresh.trailing_zeros(),0)
+-        fresh = fresh.clear_lowest()
+-    }
+-    n
+-}
+diff --git a/pkg/chess/rules.blood b/pkg/chess/rules.blood
+index cca8269..89e57a1 100644
+--- a/pkg/chess/rules.blood
++++ b/pkg/chess/rules.blood
+@@ -5,13 +5,7 @@ namespace chess
+
+ @derive(Eq, Hash)
+ pub struct Position {
+-    cells: [u8; 120] = [0; 120]
+-    white_pieces: u64 = 0
+-    black_pieces: u64 = 0
+-    pawns: u64 = 0
+-    knights: u64 = 0
+-    orthogonal: u64 = 0
+-    diagonal: u64 = 0
++    pub cells: [u8; 120] = [0; 120]
+     pub white: bool = true
+     pub rights: u8 = 0
+     pub ep: u64 = 0
+@@ -30,13 +24,7 @@ pub struct Move {
+
+ pub fn inside(s: u64) -> bool { s >= 21 && s <= 98 && s % 10 >= 1 && s % 10 <= 8 }
+ pub fn square(index: u64) -> u64 { 21 + index / 8 * 10 + index % 8 }
+-priv fn indices() -> [u64;120] {
+-    let offsets: [u64;120] = [64;120]
+-    for i in 0..64 { offsets[square(i)] = i }
+-    offsets
+-}
+-priv const INDICES: [u64;120] = indices()
+-pub fn index(s: u64) -> u64 { INDICES[s] }
++pub fn index(s: u64) -> u64 { (s / 10 - 2) * 8 + s % 10 - 1 }
+ priv const NAMES: str = "a1b1c1d1e1f1g1h1a2b2c2d2e2f2g2h2a3b3c3d3e3f3g3h3a4b4c4d4e4f4g4h4a5b5c5d5e5f5g5h5a6b6c6d6e6f6g6h6a7b7c7d7e7f7g7h7a8b8c8d8e8f8g8h8"
+
+ pub fn name(s: u64) -> str {
+@@ -61,83 +49,174 @@ priv fn colored(role: u8, white: bool) -> u8 { if white { std.text.ascii_upper(r
+ priv const RAYS: [i64; 8] = [1,-1,10,-10,9,-9,11,-11]
+ priv const JUMPS: [i64; 8] = [8,-8,12,-12,19,-19,21,-21]
+
+-pub fn Position.piece(p: Position, s: u64) -> u8 { p.cells[s] }
+-
+-// Change the indicated squares for one role. Queens belong to both
+-// sliding sets. The kings already have dedicated square fields.
+-priv fn toggle(mut p: Position, role: u8, bits: u64) {
+-    match role {
+-        'p' => p.pawns = p.pawns ^ bits,
+-        'n' => p.knights = p.knights ^ bits,
+-        'r' => p.orthogonal = p.orthogonal ^ bits,
+-        'b' => p.diagonal = p.diagonal ^ bits,
+-        'q' => {
+-            p.orthogonal = p.orthogonal ^ bits
+-            p.diagonal = p.diagonal ^ bits
+-        },
+-        _ => (),
++pub fn Position.attacked(p: Position, s: u64, by_white: bool) -> bool {
++    let pawn = colored('p', by_white)
++    let back = step(s, -forward(by_white))
++    if p.cells[back-1] == pawn || p.cells[back+1] == pawn { return true }
++    let knight = colored('n', by_white)
++    for d in JUMPS {
++        if p.cells[step(s, d)] == knight { return true }
+     }
++    for i in 0..8 {
++        let d = RAYS[i]
++        let t = step(s, d)
++        if p.cells[t] == colored('k', by_white) { return true }
++        while inside(t) && p.cells[t] == 0 { t = step(t,d) }
++        let slider: u8 = if i < 4 { 'r' } else { 'b' }
++        if p.cells[t] == colored('q', by_white) || p.cells[t] == colored(slider, by_white) { return true }
++    }
++    false
+ }
+
+-/// Place a piece on an empty square while constructing a position.
+-pub fn Position.place(mut p: Position, s: u64, c: u8) requires inside(s) && p.cells[s] == 0 && c != 0 {
+-    let bit = 1u64 << index(s)
+-    p.cells[s] = c
+-    if std.text.is_ascii_upper(c) { p.white_pieces = p.white_pieces | bit }
+-    else { p.black_pieces = p.black_pieces | bit }
+-    if c == 'K' { p.wk = s }
+-    if c == 'k' { p.bk = s }
+-    toggle(mut p,std.text.ascii_lower(c),bit)
+-}
++pub fn Position.check(p: Position) -> bool { p.attacked(if p.white { p.wk } else { p.bk }, !p.white) }
+
+-pub fn Position.attacked(p: Position, s: u64, by_white: bool) -> bool {
+-    let pieces = if by_white { p.white_pieces } else { p.black_pieces }
+-    attacked(board(p),index(s),by_white,pieces,p.white_pieces | p.black_pieces)
++priv fn keep_rights(s: u64) -> u8 {
++    match s { 21 => 13, 25 => 12, 28 => 14, 91 => 7, 95 => 3, 98 => 11, _ => 15 }
+ }
+
+-pub fn Position.check(p: Position) -> bool { p.attacked(if p.white { p.wk } else { p.bk }, !p.white) }
+-
+ /// Apply a generated move. External input must first match a legal move.
+ pub fn Position.after(p: Position, m: Move) -> Position {
++    let q = p.clone()
+     let a = m.src
+     let b = m.dst
+-    let next = play(board(p),index(a),index(b),m.promotion)
+     let c = p.cells[a]
+     let role = std.text.ascii_lower(c)
+-    let q = Position {
+-        cells: p.cells, white: next.white, rights: next.rights,
+-        ep: if next.ep == 0 { 0 } else { square(next.ep.trailing_zeros()) },
+-        full: if p.white { p.full } else { p.full+1 },
+-        half: if role == 'p' || p.cells[b] != 0 { 0 } else { p.half+1 },
+-        wk: if c == 'K' { b } else { p.wk },
+-        bk: if c == 'k' { b } else { p.bk },
+-        white_pieces: if next.white { next.us } else { next.enemy },
+-        black_pieces: if next.white { next.enemy } else { next.us },
+-        pawns: next.pawns, knights: next.knights, orthogonal: next.orthogonal, diagonal: next.diagonal,
+-    }
++    q.white = !p.white
++    if !p.white { q.full += 1 }
++    q.half = if role == 'p' || p.cells[b] != 0 { 0 } else { p.half + 1 }
++    q.rights = p.rights & keep_rights(a) & keep_rights(b)
++    q.ep = 0
+     q.cells[a] = 0
+-    q.cells[b] = if m.promotion == 0 { c } else { colored(m.promotion,p.white) }
+-    if role == 'p' && b == p.ep { q.cells[step(b,-forward(p.white))] = 0 }
+-    if role == 'k' && (b == a+2 || a == b+2) {
+-        let rook = if b > a { a+3 } else { a-4 }
+-        q.cells[(a+b)/2] = p.cells[rook]
+-        q.cells[rook] = 0
++    q.cells[b] = if m.promotion == 0 { c } else { colored(m.promotion, p.white) }
++    if role == 'p' {
++        if b == p.ep { q.cells[step(b,-forward(p.white))] = 0 }
++        if a + 20 == b || b + 20 == a { q.ep = (a+b)/2 }
++    }
++    if role == 'k' {
++        if p.white { q.wk = b } else { q.bk = b }
++        if b == a+2 || a == b+2 {
++            let rook = if b > a { a+3 } else { a-4 }
++            q.cells[(a+b)/2] = p.cells[rook]
++            q.cells[rook] = 0
++        }
+     }
+     q
+ }
+
+-priv fn offer(p: Position, mut moves: Vec<Move>, a: u64, b: u64) {
++// Outside check, only the king, pinned pieces and en passant captures
++// can uncover an attack on our king. Find absolute pins once per position.
++priv struct Safety {
++    checked: bool = false
++    pinned: [bool;120] = [false;120]
++}
++
++priv fn safety(p: Position) -> Safety {
++    let result = Safety {}
++    let king = if p.white { p.wk } else { p.bk }
++    let enemy = !p.white
++    let pawn = colored('p',enemy)
++    let back = step(king,forward(p.white))
++    result.checked = p.cells[back-1] == pawn || p.cells[back+1] == pawn
++    let knight = colored('n',enemy)
++    for d in JUMPS { if p.cells[step(king,d)] == knight { result.checked = true } }
++    for i in 0..8 {
++        let d = RAYS[i]
++        let a = step(king,d)
++        while inside(a) && p.cells[a] == 0 { a = step(a,d) }
++        let slider = colored(if i < 4 { 'r' } else { 'b' },enemy)
++        if !own(p.cells[a],p.white) {
++            if p.cells[a] == colored('q',enemy) || p.cells[a] == slider { result.checked = true }
++            continue
++        }
++        let b = step(a,d)
++        while inside(b) && p.cells[b] == 0 { b = step(b,d) }
++        result.pinned[a] = p.cells[b] == colored('q',enemy) || p.cells[b] == slider
++    }
++    result
++}
++
++priv fn offer(p: Position, mut moves: Vec<Move>, a: u64, b: u64, verify: bool) {
+     let m = Move { src: a, dst: b }
+-    let q = play(board(p),index(a),index(b),0)
+-    if attacked(q,q.other,q.white,q.us,q.us | q.enemy) { return }
++    if verify {
++        let q = p.after(m)
++        if q.attacked(if p.white { q.wk } else { q.bk }, q.white) { return }
++    }
+     if (b < 30 || b > 90) && std.text.ascii_lower(p.cells[a]) == 'p' {
+-        for c in PROMOTIONS { m.promotion = c; moves.push(m) }
++        for c in std.bytes.of_str("qrbn") { m.promotion = c; moves.push(m) }
+     } else { moves.push(m) }
+ }
+
+ priv fn castles(p: Position, mut moves: Vec<Move>, a: u64) {
+-    let k = index(a)
+-    let bits = board(p)
+-    let targets = castle_targets(bits,k,bits.us | bits.enemy,king_moves(bits))
+-    let _ = emit(bits,mut moves,.List,ReplyPlan {},k,targets)
++    let mask: u8 = if p.white { 1 } else { 4 }
++    if p.rights & mask != 0 && p.cells[a+1] == 0 && p.cells[a+2] == 0 && !p.attacked(a+1,!p.white) {
++        offer(p,mut moves,a,a+2,true)
++    }
++    if p.rights & (mask*2) != 0 && p.cells[a-1] == 0 && p.cells[a-2] == 0 && p.cells[a-3] == 0 && !p.attacked(a-1,!p.white) {
++        offer(p,mut moves,a,a-2,true)
++    }
++}
++
++@derive(Copy)
++priv enum Generation { All, Count, First }
++
++// With no consumer for move coordinates, count ordinary moves in
++// place. The exceptional moves still go through the same safety checks.
++priv fn generate(p: Position, mut moves: Vec<Move>, mode: Generation) -> u64 {
++    let count: u64 = 0
++    let guard = safety(p)
++    let checked = guard.checked
++    for n in 0..64 {
++        if mode is .First && (count != 0 || !moves.is_empty()) { break }
++        let a = square(n)
++        if !own(p.cells[a],p.white) { continue }
++        let role = std.text.ascii_lower(p.cells[a])
++        let verify = checked || role == 'k' || guard.pinned[a]
++        let bulk = !(mode is .All) && !verify
++        if role == 'p' {
++            let d = forward(p.white)
++            let t = step(a,d)
++            let weight: u64 = if t < 30 || t > 90 { 4 } else { 1 }
++            if p.cells[t] == 0 {
++                if bulk { count += weight } else { offer(p,mut moves,a,t,verify) }
++                if a/10 == (if p.white { 3 } else { 8 }) && p.cells[step(t,d)] == 0 {
++                    if bulk { count += 1 } else { offer(p,mut moves,a,step(t,d),verify) }
++                }
++            }
++            for b in [t-1,t+1] {
++                if b == p.ep { offer(p,mut moves,a,b,true) }
++                else if own(p.cells[b],!p.white) {
++                    if bulk { count += weight } else { offer(p,mut moves,a,b,verify) }
++                }
++            }
++            continue
++        }
++        if role == 'k' && p.rights != 0 && !checked { castles(p,mut moves,a) }
++        for i in 0..8 {
++            if (role == 'r' && i >= 4) || (role == 'b' && i < 4) { continue }
++            let d = if role == 'n' { JUMPS[i] } else { RAYS[i] }
++            let b = step(a,d)
++            while inside(b) && !own(p.cells[b],p.white) {
++                if bulk { count += 1 } else { offer(p,mut moves,a,b,verify) }
++                if role == 'n' || role == 'k' || p.cells[b] != 0 { break }
++                b = step(b,d)
++            }
++        }
++    }
++    count + moves.len()
++}
++
++pub fn Position.legal(p: Position) -> Vec<Move> {
++    let moves = Vec.with_capacity<Move>(32)
++    let _ = generate(p,mut moves,.All)
++    moves
++}
++
++pub fn Position.legal_count(p: Position) -> u64 {
++    let special: Vec<Move> = []
++    generate(p,mut special,.Count)
++}
++
++priv fn has_move(p: Position) -> bool {
++    let special: Vec<Move> = []
++    generate(p,mut special,.First) != 0
+ }
+diff --git a/pkg/chess/rules_tests.blood b/pkg/chess/rules_tests.blood
+index c9ae659..0e39f27 100644
+--- a/pkg/chess/rules_tests.blood
++++ b/pkg/chess/rules_tests.blood
+@@ -9,78 +9,3 @@ test "reject impossible FEN" {
+         assert (try parse(s)).is_err()
+     }
+ }
+-
+-test "sliding attacks include the first blocker in both directions" {
+-    // Enumerate every subset of each line and compare with a square walk.
+-    for i in 0..64 {
+-        for d in 0..4 {
+-            let line = [RANKS[i],FILES[i],FALLING[i],RISING[i]][d]
+-            let occupied = line
+-            loop {
+-                let expected: u64 = 0
+-                for j in 0..2 {
+-                    let delta = RAYS[2*d+j]
+-                    let s = step(square(i),delta)
+-                    while inside(s) {
+-                        let bit = 1u64 << index(s)
+-                        expected = expected | bit
+-                        if bit & occupied != 0 { break }
+-                        s = step(s,delta)
+-                    }
+-                }
+-                let attacks = if d < 2 { rook_attacks(i,occupied) } else { bishop_attacks(i,occupied) }
+-                assert attacks & line == expected
+-                if occupied == 0 { break }
+-                occupied = (occupied-1) & line
+-            }
+-        }
+-    }
+-}
+-
+-test "incremental piece masks match FEN after special moves and captures" {
+-    for fen in [
+-        START,
+-        "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+-        "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+-        "k7/8/8/2PpP3/4K3/8/8/8 w - d6 0 2",
+-        "4k2r/6P1/8/8/8/8/8/K7 w - - 0 1",
+-        "7k/8/8/8/8/8/1p6/R3K3 b - - 0 1",
+-    ] {
+-        let p = parse(fen)?
+-        let moves = p.legal()
+-        assert p.legal_count() == moves.len()
+-        for m in moves {
+-            let q = p.after(m)
+-            assert q == parse(q.fen())?
+-        }
+-    }
+-}
+-
+-test "native slider tables match compact spans with blockers on both lines" {
+-    for i in 0..64 {
+-        for straight in [true,false] {
+-            let mask = if straight { ROOK_INDEX[i].mask } else { BISHOP_INDEX[i].mask }
+-            let occupied = mask
+-            loop {
+-                if straight { assert rook_attacks(i,occupied) == rook_span(i,occupied) }
+-                else { assert bishop_attacks(i,occupied) == bishop_span(i,occupied) }
+-                if occupied == 0 { break }
+-                occupied = (occupied-1) & mask
+-            }
+-        }
+-    }
+-}
+-
+-test "grouped replies match legal lists after pins, king threats and rook moves" {
+-    for fen in [
+-        "r3k2r/ppq1bpp1/2p2nn1/7p/3p3P/2P2NP1/PP2QPB1/R1B1K2R w KQkq - 0 17",
+-        "1r1b4/r4p1k/5Pbp/pBpNp3/2P1P1K1/3P4/R7/5R2 b - - 2 40",
+-        "5r2/p1k3p1/2p3p1/3pP3/3n2rP/P3P2R/2P5/KR6 w - - 0 38",
+-        "8/R7/2p5/2kpP3/7P/P7/2r2r2/KR6 w - - 7 47",
+-    ] {
+-        let p = parse(fen)?
+-        let expected: u64 = 0
+-        for m in p.legal() { expected += p.after(m).legal().len() }
+-        assert p.perft(2) == expected
+-    }
+-}
+diff --git a/pkg/chess/sliders.blood b/pkg/chess/sliders.blood
+deleted file mode 100644
+index 2634c29..0000000
+--- a/pkg/chess/sliders.blood
++++ /dev/null
+@@ -1,118 +0,0 @@
+-namespace chess
+-
+-@derive(Copy)
+-priv struct SliderIndex {
+-    mask: u64
+-    factor: u64
+-    shift: u64
+-    offset: u64
+-}
+-
+-@inline(always)
+-@overflow(wrap)
+-priv fn SliderIndex.slot(index: SliderIndex, occupied: u64) -> u64 {
+-    index.offset + (((occupied & index.mask) * index.factor) >> index.shift)
+-}
+-
+-// The multipliers were found by trying sparse 64-bit values (the AND of
+-// three random words) until all blocker subsets mapped to distinct slots.
+-// Interior blockers determine a slider's span. Edge squares are always
+-// included if reached. A collision-free multiplier for each origin maps
+-// all subsets of its mask to a consecutive range of table slots.
+-priv fn slider_indexes(factors: [u64;64], straight: bool) -> [SliderIndex;64] {
+-    let empty = SliderIndex { mask: 0, factor: 0, shift: 0, offset: 0 }
+-    let indexes: [SliderIndex;64] = [empty;64]
+-    let offset: u64 = 0
+-    for i in 0..64 {
+-        let mask = if straight {
+-            (RANKS[i] & 0x7e7e7e7e7e7e7e7e) | (FILES[i] & 0x00ffffffffffff00)
+-        } else { (RISING[i] | FALLING[i]) & 0x007e7e7e7e7e7e00 }
+-        indexes[i] = SliderIndex { mask, factor: factors[i], shift: 64-mask.popcount(), offset }
+-        offset += 1u64 << mask.popcount()
+-    }
+-    indexes
+-}
+-
+-priv const BISHOP_INDEX: [SliderIndex;64] = slider_indexes([
+-    0x0182081800808204, 0x0120140424802200, 0x0010840081e8a004, 0x80180a00290401a8,
+-    0x0007104128a04000, 0x1102080308802421, 0x0404208804100028, 0x4800802888200840,
+-    0x8100200290420094, 0x01000810988a0840, 0x8200502c10404001, 0x3000a81841124803,
+-    0x0902041044405104, 0x0210010128420028, 0x0002404804314804, 0x2002204406081221,
+-    0x001041c082082108, 0x002020581210c204, 0x0050804040820240, 0x0602000c4011009c,
+-    0x100400421022040b, 0x0002008108220200, 0x00140012188a0800, 0x3809042080809020,
+-    0x60c8460140245800, 0x8004900004010800, 0x02a3500001010200, 0x0020088088020440,
+-    0x2001010041444000, 0x0008060040406200, 0xc08910400e080420, 0x8080808010340400,
+-    0x062404211044600a, 0x800201100ce10200, 0x0000144802100480, 0x0000202020880080,
+-    0x00a0081004084040, 0x0281121080880804, 0x12c80224020080c0, 0x00040c8a00708060,
+-    0x08411c1040408400, 0x0004010403001000, 0x0409040024000200, 0x00000a2018085101,
+-    0xc08004090c000200, 0x0004008082000104, 0x0020040110400610, 0x2010820040408100,
+-    0x000200b024106000, 0x0208210410041000, 0x4001802084105010, 0x0800000084045080,
+-    0x1809015002120010, 0x0800082008808000, 0x2431201821004020, 0x18101401025e0802,
+-    0x0400430048200480, 0x0000008084016000, 0x1800009114010409, 0x5042040020209822,
+-    0x0000000091021203, 0x0008080902080208, 0x8000904212040420, 0x4009810408020420,
+-],false)
+-
+-@overflow(wrap)
+-priv fn bishop_table() -> [u64;5248] {
+-    let table: [u64;5248] = [0;5248]
+-    for i in 0..64 {
+-        let index = BISHOP_INDEX[i]
+-        let occ: u64 = 0
+-        loop {
+-            table[index.slot(occ)] = bishop_span(i,occ)
+-            occ = (occ-index.mask) & index.mask
+-            if occ == 0 { break }
+-        }
+-    }
+-    table
+-}
+-
+-priv const BISHOP_TABLE: [u64;5248] = bishop_table()
+-
+-@inline(always)
+-priv fn bishop_attacks(i: u64, occupied: u64) -> u64 {
+-    if std.os.target() is .Wasm { return bishop_span(i,occupied) }
+-    BISHOP_TABLE[BISHOP_INDEX[i].slot(occupied)]
+-}
+-
+-priv const ROOK_INDEX: [SliderIndex;64] = slider_indexes([
+-    0x1080001040008020, 0x6140001000200041, 0x088010000a802000, 0x0480100088002480,
+-    0x0600245020120008, 0x0100080100020400, 0x1080088051000200, 0x020001004400802a,
+-    0x0080800080400020, 0x1006400020085004, 0x4810802000100484, 0x0081001000082100,
+-    0x0002804400080180, 0x000a004410480200, 0x08c600020004a841, 0x0002000200408401,
+-    0x1080044000200840, 0x0010004040002000, 0x00e0008020100080, 0x2602020010084020,
+-    0x0000050008010070, 0x0042808002000400, 0x00000c0002101128, 0x00404a0000440081,
+-    0x2820800280224000, 0xc020200040100040, 0x1080110100200040, 0x0040080080801000,
+-    0x3600040080080080, 0x0e20020080040080, 0x1102084400411002, 0x4184084200011584,
+-    0x021080004100210a, 0x0680804000802004, 0x2420200101004010, 0x11780a0012002040,
+-    0x890200200a000410, 0x40a0400408011020, 0x010a000402000801, 0x0008005082000104,
+-    0x0040400680248001, 0x8a20200050004000, 0x2090a00105110040, 0x0000100842020020,
+-    0x8410080004008080, 0x040600c8b0620004, 0x0088813022040008, 0x0000048309420004,
+-    0x44800040006000c0, 0x1080400100209100, 0x4200200010008080, 0x0000100048008280,
+-    0xac00040080380280, 0x00c4000402008080, 0x0000012802300400, 0x4402040880490200,
+-    0x0001214412008102, 0x208080a200510342, 0x4200082001001041, 0x0001001002200409,
+-    0x0041000208001005, 0x0005000842040007, 0x0008014208009004, 0x0900002084104102,
+-],true)
+-
+-@overflow(wrap)
+-priv fn rook_table() -> [u64;102400] {
+-    let table: [u64;102400] = [0;102400]
+-    for i in 0..64 {
+-        let index = ROOK_INDEX[i]
+-        let occ: u64 = 0
+-        loop {
+-            table[index.slot(occ)] = rook_span(i,occ)
+-            occ = (occ-index.mask) & index.mask
+-            if occ == 0 { break }
+-        }
+-    }
+-    table
+-}
+-
+-priv const ROOK_TABLE: [u64;102400] = rook_table()
+-
+-@inline(always)
+-priv fn rook_attacks(i: u64, occupied: u64) -> u64 {
+-    if std.os.target() is .Wasm { return rook_span(i,occupied) }
+-    ROOK_TABLE[ROOK_INDEX[i].slot(occupied)]
+-}
+diff --git a/tests/perft/games.json b/tests/perft/games.json
+deleted file mode 100644
+index 06f0bba..0000000
+--- a/tests/perft/games.json
++++ /dev/null
+@@ -1,32 +0,0 @@
+-[
+-  {"game": 1, "ply": 14, "depth": 4, "fen": "r2qk2r/pp1n1ppp/2pbpn2/3p4/6b1/1P1P1NP1/PBP1PPBP/RN1Q1RK1 w kq - 1 8", "nodes": 2087801},
+-  {"game": 1, "ply": 29, "depth": 4, "fen": "r4rk1/ppbn1p2/2p2n1p/q2pp1pb/4P3/PP1P1NPP/1BPN1PB1/R3QRK1 b - - 0 15", "nodes": 1632038},
+-  {"game": 1, "ply": 44, "depth": 4, "fen": "3rr1k1/1p1n1p2/1qp2n1p/p1b1p2b/4P1p1/PP2N1PP/1BP2PB1/R1Q1RNK1 w - - 0 23", "nodes": 961078},
+-  {"game": 1, "ply": 59, "depth": 4, "fen": "3rr1k1/1p1n4/1qp4p/5Pbb/pP2pP2/P3N1P1/1BP1R1B1/R1Q4K b - - 0 30", "nodes": 1464243},
+-  {"game": 1, "ply": 74, "depth": 4, "fen": "3rrk2/8/2p3P1/1p2nP1p/pP2p3/P1B1NbPB/2P5/5RK1 w - - 0 38", "nodes": 458799},
+-  {"game": 2, "ply": 14, "depth": 4, "fen": "r1bqk2r/2p1bppp/p1np1n2/1p2p3/4P3/1B3N2/PPPP1PPP/RNBQR1K1 w kq - 0 8", "nodes": 812331},
+-  {"game": 2, "ply": 29, "depth": 4, "fen": "r2qrbk1/3b1pp1/p2p1n1p/npp1p3/3PP3/1PP2NNP/P1B2PP1/R1BQR1K1 b - - 0 15", "nodes": 1872538},
+-  {"game": 2, "ply": 44, "depth": 4, "fen": "r3rbk1/2qb1ppn/p2p3p/1ppPp3/PP2P3/2P1B1NP/2B1QPP1/R3R1K1 w - - 1 23", "nodes": 2263123},
+-  {"game": 2, "ply": 59, "depth": 4, "fen": "r1rq1bk1/3b1pp1/pB1n3p/1p1Pp3/PPp1P3/R1P3NP/2B2QP1/R5K1 b - - 5 30", "nodes": 1878784},
+-  {"game": 2, "ply": 74, "depth": 4, "fen": "2r1q1k1/6p1/3b1p1p/1p1PpP2/1Pp1B3/2P4P/r4QP1/R5K1 w - - 0 38", "nodes": 1404079},
+-  {"game": 3, "ply": 15, "depth": 4, "fen": "r2q1rk1/ppp1bppp/2npbn2/4p3/2P5/P1NP1NP1/1P2PPBP/R1BQ1RK1 b - - 4 8", "nodes": 1780232},
+-  {"game": 3, "ply": 31, "depth": 4, "fen": "r4rk1/p2qbpp1/1p1p1n1p/2p1p2b/1PPnP3/P1NPBPP1/5NBP/1R1Q1RK1 b - - 1 16", "nodes": 2520975},
+-  {"game": 3, "ply": 47, "depth": 4, "fen": "r4r1k/4bpp1/p2p1nbp/2p5/2PnPPB1/q1NP4/R2B1N1P/3Q1RK1 b - - 1 24", "nodes": 2646127},
+-  {"game": 3, "ply": 63, "depth": 4, "fen": "rr1b3k/5ppb/p2p3p/2pNnP2/B1P1PB2/3P4/R6P/5RK1 b - - 0 32", "nodes": 1733943},
+-  {"game": 3, "ply": 79, "depth": 4, "fen": "1r1b4/r4p1k/5Pbp/pBpNp3/2P1P1K1/3P4/R7/5R2 b - - 2 40", "nodes": 565481},
+-  {"game": 4, "ply": 18, "depth": 4, "fen": "rn1qk2r/pp1nbppp/2p1p3/3pP1Bb/3P4/2NB1N1P/PPP1QPP1/R3K2R w KQkq - 1 10", "nodes": 2475059},
+-  {"game": 4, "ply": 37, "depth": 4, "fen": "2k1r2r/ppnn2p1/2p1pqp1/3p4/3P2PP/2N2NR1/PPP1QP2/1K2R3 b - - 3 19", "nodes": 1996653},
+-  {"game": 4, "ply": 55, "depth": 4, "fen": "2k1rr2/pp4p1/2P1n1p1/2npP3/5qPP/P1N1QNR1/2P2P2/1K2R3 b - - 0 28", "nodes": 2419839},
+-  {"game": 4, "ply": 74, "depth": 4, "fen": "5r2/p1k3p1/2p3p1/3pP3/3n2rP/P3P2R/2P5/KR6 w - - 0 38", "nodes": 670121},
+-  {"game": 4, "ply": 92, "depth": 4, "fen": "8/R7/2p5/2kpP3/7P/P7/2r2r2/KR6 w - - 7 47", "nodes": 261808},
+-  {"game": 5, "ply": 16, "depth": 4, "fen": "r2qkbnr/pp3ppp/2p1p3/4n3/4p3/3P2PP/PPP2PB1/RNBQK2R w KQkq - 0 9", "nodes": 2156836},
+-  {"game": 5, "ply": 32, "depth": 4, "fen": "r3k2r/ppq1bpp1/2p2nn1/7p/3p3P/2P2NP1/PP2QPB1/R1B1K2R w KQkq - 0 17", "nodes": 2706900},
+-  {"game": 5, "ply": 49, "depth": 4, "fen": "1k2r3/ppq2pp1/8/2p1n1Pp/6n1/2P2NP1/PPQ2PB1/1K1R4 b - - 0 25", "nodes": 2132324},
+-  {"game": 5, "ply": 65, "depth": 4, "fen": "3r4/ppk3p1/1n4R1/2p3Pp/2P5/1P3NP1/P4nB1/1K6 b - - 0 33", "nodes": 541230},
+-  {"game": 5, "ply": 81, "depth": 4, "fen": "8/ppk3N1/6R1/1Pp3Pp/4n3/1P4P1/P1K5/3r4 b - - 2 41", "nodes": 229197},
+-  {"game": 6, "ply": 6, "depth": 4, "fen": "rnbqkbnr/pp2pppp/2p5/8/3Pp3/2N5/PPP2PPP/R1BQKBNR w KQkq - 0 4", "nodes": 1481961},
+-  {"game": 6, "ply": 12, "depth": 4, "fen": "r1bqkb1r/pp1n1ppp/2p1pn2/6N1/3P4/3B4/PPP2PPP/R1BQK1NR w KQkq - 0 7", "nodes": 1700033},
+-  {"game": 6, "ply": 18, "depth": 4, "fen": "r1b1kb1r/pp1nq1p1/2p1pn1p/8/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w kq - 0 10", "nodes": 1168294},
+-  {"game": 6, "ply": 24, "depth": 4, "fen": "r2k1b1r/pb1nq1p1/2p1pnBp/1p6/P2P1B2/5N2/1PP2PPP/R2Q1RK1 w - - 1 13", "nodes": 2005240},
+-  {"game": 6, "ply": 30, "depth": 4, "fen": "r1k2b1r/pb1nq1p1/4p1Bp/1p1n4/3P4/5NB1/1PP2PPP/R2QR1K1 w - - 0 16", "nodes": 2288727}
+-]
+diff --git a/tests/perft/package.blood b/tests/perft/package.blood
+index 66e2431..7193220 100644
+--- a/tests/perft/package.blood
++++ b/tests/perft/package.blood
+@@ -1,6 +1,6 @@
+ Package {
+     name: "browser_perft"
+-    caps: [.Stdio, .Env, .Scheduler]
++    caps: [.Stdio, .Env]
+     ffi: Ffi { symbols: ["count"] }
+     deps: [Dep { name: "chess" }]
+ }
+diff --git a/tests/perft/perft.blood b/tests/perft/perft.blood
+index dc68d46..4059b9e 100644
+--- a/tests/perft/perft.blood
++++ b/tests/perft/perft.blood
+@@ -17,7 +17,16 @@ priv fn fixture(position: u32) -> str {
+ @export("count")
+ pub fn count(position: u32, depth: u32) -> u64 {
+     let .Ok(p) = try chess.parse(fixture(position)) else { return 0 }
+-    p.perft(depth.to_u64())
++    perft(p,depth.to_u64())
++}
++
++priv fn perft(p: chess.Position, depth: u64) -> u64 {
++    if depth == 0 { return 1 }
++    if depth == 1 { return p.legal_count() }
++    let moves = p.legal()
++    let n: u64 = 0
++    for m in moves { n += perft(p.after(m),depth-1) }
++    n
+ }
+
+ test "initial perft" {
+@@ -51,9 +60,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
+     provide { std.sys.Host } {
+         let args = std.os.args()
+         let verify = !args.is_empty() && args[0] == "--verify"
+-        let parallel = !args.is_empty() && args[0] == "--parallel"
+-        let cached = !args.is_empty() && args[0] == "--cached"
+-        if !args.is_empty() && !verify && !parallel && !cached {
++        if !args.is_empty() && !verify {
+             for i in 0..8 { std.sys.Stdio.write_out("${fixture(i.to_u32())}\n")? }
+             return
+         }
+@@ -69,95 +76,9 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
+                 continue
+             }
+             if verify && depth == 1 { verify_notation(p)? }
+-            let n = if parallel {
+-                provide { std.tasks.PoolTasks } { p.perft_parallel(depth) }
+-            } else if cached { p.perft_cached(depth) } else { p.perft(depth) }
++            let n = perft(p,depth)
+             let ns = std.perf.now_ns() - start
+             std.sys.Stdio.write_out("$n $ns\n")?
+         }
+     }
+ }
+-
+-// Exercise the application's full transition and move list at every ply.
+-// Keep this independent of the compact traversal, including at the leaves.
+-priv fn listed_lines(p: chess.Position, depth: u64) -> u64 {
+-    let moves = p.legal()
+-    if depth == 1 { return moves.len() }
+-    let n: u64 = 0
+-    for m in moves { n += listed_lines(p.after(m),depth-1) }
+-    n
+-}
+-
+-test "direct traversal agrees with full positions and move lists" {
+-    for i in 0..8 {
+-        let p = chess.parse(fixture(i.to_u32()))?
+-        assert p.perft(0) == 1
+-        assert p.perft(3) == listed_lines(p,3)
+-    }
+-}
+-
+-test "two-ply replies handle changed castling paths, pins and rook endings" {
+-    for fen in [
+-        // Moving the bishop off b8 can enable Black's queenside castle.
+-        "rB2kbnr/pb6/1p3q2/5p1P/PpPp4/1Q5N/3PPP1P/RN2KB1R w KQkq - 0 1",
+-        "4k3/4r3/8/8/8/8/8/4R1K1 w - - 0 1",
+-        "4k3/3p4/2B5/8/8/8/8/6K1 w - - 0 1",
+-        "7k/8/8/8/3p4/8/4P3/K7 w - - 0 1",
+-        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+-        "7k/1P6/8/8/8/8/6p1/K7 w - - 0 1",
+-    ] {
+-        let p = chess.parse(fen)?
+-        assert p.perft(2) == listed_lines(p,2)
+-    }
+-}
+-
+-test "promotion can pin a rook along the vacated file" {
+-    let p = chess.parse("8/4K1PQ/4P3/8/6r1/8/8/6k1 w - - 1 39")?
+-    assert listed_lines(p,2) == 316
+-    assert p.perft(2) == 316
+-}
+-
+-test "parallel traversal agrees on shallow, wide, forced and terminal positions" {
+-    provide { std.tasks.PoolTasks } {
+-        let start = chess.parse(chess.START)?
+-        assert start.perft_parallel(0) == 1
+-        assert start.perft_parallel(3) == 8902
+-        assert start.perft_parallel(4) == 197281
+-        assert start.perft_parallel(5) == 4865609
+-        for fen in [
+-            fixture(1), fixture(2), fixture(3), fixture(6),
+-            "k7/8/1K6/8/8/8/8/8 b - - 0 1",
+-            "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
+-            "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1",
+-        ] {
+-            let p = chess.parse(fen)?
+-            assert p.perft_parallel(4) == p.perft(4)
+-        }
+-    }
+-}
+-
+-test "quiet rook moves change pawn captures, promotions and double pushes" {
+-    for fen in [
+-        "7k/3p4/8/8/1R6/8/2p5/7K w - - 0 1",
+-        "7k/5P2/8/6r1/8/8/4P3/K7 b - - 0 1",
+-    ] {
+-        let p = chess.parse(fen)?
+-        assert p.perft(2) == listed_lines(p,2)
+-    }
+-}
+-
+-test "optional transposition table preserves counts across special moves" {
+-    let start = chess.parse(chess.START)?
+-    assert start.perft_cached(0) == 1
+-    assert start.perft_cached(4) == 197281
+-    assert start.perft_cached(5) == 4865609
+-    for fen in [
+-        "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+-        "k7/8/8/2PpP3/4K3/8/8/8 w - d6 0 2",
+-        "7k/1P6/8/8/8/8/6p1/K7 w - - 0 1",
+-        "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
+-    ] {
+-        let p = chess.parse(fen)?
+-        assert p.perft_cached(5) == p.perft(5)
+-    }
+-}

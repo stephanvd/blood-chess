@@ -1,0 +1,15 @@
+set -e
+cd Gigantua/Gigantua
+sed '/^int main(/,$d; /case \(8\|9\|1[0-8]\): Movelist::InitStack/d' Gigantua.cpp > timed.cpp
+cat >>timed.cpp <<'CPP'
+int main(){
+ int d; std::string fen;
+ while(std::cin >> d && std::getline(std::cin >> std::ws,fen)){
+    const auto t=std::chrono::steady_clock::now();
+    _PerfT(fen,d);
+    auto delta=std::chrono::steady_clock::now()-t;
+    std::cout << MoveReciever::nodes << " " << std::chrono::duration_cast<std::chrono::nanoseconds>(delta).count()<<"\n";
+ }
+}
+CPP
+clang -std=c++20 -march=native -O3 -DNDEBUG -fconstexpr-steps=99999999 -ferror-limit=6 timed.cpp -lstdc++ -lm -o ../../gigantua

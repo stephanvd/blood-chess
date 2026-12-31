@@ -1,0 +1,30 @@
+set -e
+cd chessbit/chessbit
+cat > timed.cpp <<'CPP'
+#include <chrono>
+#include <iostream>
+#include <string>
+#include <cstring>
+#include "Game.cpp"
+#include "MoveArray.cpp"
+#include "MoveGenerator.h"
+using namespace game;
+using namespace movegen;
+using namespace std;
+template <bool side, bool kMMoved, bool kEMoved, bool isStats>
+U64 generateMoves(int depth, Stats& stats);
+CPP
+sed -n '617,685p' Cui.cpp |sed -E 's/Cui:://g;/case (8|9|1[0-8]): return PerftGenerator/d' >>timed.cpp
+cat >>timed.cpp <<'CPP'
+int main(){
+ int d; std::string fen;
+ while(std::cin >> d && std::getline(std::cin >> std::ws,fen)){
+    const auto t=std::chrono::steady_clock::now();
+    game::setFen(fen.c_str());
+    auto n=generateMoves<false>(d,stats::dummy);
+    auto delta=std::chrono::steady_clock::now()-t;
+    std::cout << n << " " << std::chrono::duration_cast<std::chrono::nanoseconds>(delta).count()<<"\n";
+ }
+}
+CPP
+clang -std=c++20 -march=native -O3 -DNDEBUG -fconstexpr-steps=99999999 -ferror-limit=6 -fms-extensions -D__popcnt64=__builtin_popcountll -Wno-invalid-constexpr timed.cpp -lstdc++ -lm -o ../../chessbit-timed
