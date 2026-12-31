@@ -1,12 +1,17 @@
-"""Recreate the frozen holdout from Lichess's January 2013 standard archive."""
+"""Recreate the two samples from successive Lichess monthly archives."""
 import hashlib, io, json, subprocess, sys
 from pathlib import Path
 import chess.pgn
 
 archive = Path(sys.argv[1])
-assert hashlib.sha256(archive.read_bytes()).hexdigest() == 'aa40b3671fa3cf1072eb182892cd90b0e1e003a4a5943492f64b77e7f3fd1635'
+new = sys.argv[2:] == ['--fresh']
+assert sys.argv[2:] in ([], ['--fresh'])
+expected = 'c136acdf343293c45252906fee91e3b561fb26a936979f52dbe04bb649a2fd86' if new else 'aa40b3671fa3cf1072eb182892cd90b0e1e003a4a5943492f64b77e7f3fd1635'
+assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
 source = io.StringIO(subprocess.check_output(['zstd','-dc',archive],text=True))
 known = {c['fen'].split()[0] for c in json.loads(Path('bench/original.json').read_text())}
+if new:
+    known.update(c['fen'].split()[0] for c in json.loads(Path('bench/holdout.json').read_text()))
 rows = []
 number = 0
 for i in range(100):

@@ -13,7 +13,10 @@ mode = sys.argv[1]
 cases = json.loads(Path('bench/original.json').read_text())
 cases += json.loads(Path('bench/holdout.json').read_text())
 programs = {'Blood': 'perft-native'}
-if mode in ('match','field','endings'):
+if mode in ('fresh','field'):
+    fresh = json.loads(Path('bench/fresh.json').read_text())
+    cases = fresh if mode == 'fresh' else cases + fresh
+if mode in ('match','fresh','field','endings'):
     programs.update({'chessbit fast':'chessbit-fast','chessbit':'chessbit-timed'})
     rounds = 63
     if mode == 'endings':
@@ -38,7 +41,7 @@ elif mode == 'cache':
     programs['Blood cached'] = 'perft-native --cached'
     rounds = 5
 else:
-    sys.exit('Specify match, field, endings, history or cache')
+    sys.exit('Specify match, fresh, field, endings, history or cache')
 
 payload = ''.join(f"{r['depth']} {r['fen']}\n" for r in cases)
 sf = None
