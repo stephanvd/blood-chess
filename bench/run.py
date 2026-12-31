@@ -13,9 +13,10 @@ mode = sys.argv[1]
 cases = json.loads(Path('bench/original.json').read_text())
 cases += json.loads(Path('bench/holdout.json').read_text())
 cases += json.loads(Path('bench/fresh.json').read_text())
+cases += json.loads(Path('bench/march.json').read_text())
 programs = {'Blood': 'perft-native'}
 if mode in ('fresh','field'):
-    fresh = json.loads(Path('bench/march.json').read_text())
+    fresh = json.loads(Path('bench/april.json').read_text())
     cases = fresh if mode == 'fresh' else cases + fresh
 if mode in ('match','fresh','field','endings'):
     programs.update({'chessbit fast':'chessbit-fast','chessbit':'chessbit-timed'})

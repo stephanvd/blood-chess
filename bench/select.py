@@ -1,4 +1,4 @@
-"""Recreate the three samples from successive Lichess monthly archives."""
+"""Recreate the four samples from successive Lichess monthly archives."""
 import hashlib, io, json, subprocess, sys
 from pathlib import Path
 import chess.pgn
@@ -10,15 +10,18 @@ assert len(sys.argv) in (2,3)
 expected = {
     'january': 'aa40b3671fa3cf1072eb182892cd90b0e1e003a4a5943492f64b77e7f3fd1635',
     '--fresh': 'c136acdf343293c45252906fee91e3b561fb26a936979f52dbe04bb649a2fd86',
-    '--march': '89da64fc3c1fe3bfd571d7f626232189f3259aa728b46ea81e5cb8f3fdb34b9e'
+    '--march': '89da64fc3c1fe3bfd571d7f626232189f3259aa728b46ea81e5cb8f3fdb34b9e',
+    '--april': '11c795d3c81c49fa97cd958b0984c044410c78ad90f454ed08abb57ab7d00d52'
 }[mode]
 assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
 source = io.StringIO(subprocess.check_output(['zstd','-dc',archive],text=True))
 known = {c['fen'].split()[0] for c in json.loads(Path('bench/original.json').read_text())}
-if mode in ('--fresh','--march'):
+if mode in ('--fresh','--march','--april'):
     known.update(c['fen'].split()[0] for c in json.loads(Path('bench/holdout.json').read_text()))
-if mode == '--march':
+if mode in ('--march','--april'):
     known.update(c['fen'].split()[0] for c in json.loads(Path('bench/fresh.json').read_text()))
+if mode == '--april':
+    known.update(c['fen'].split()[0] for c in json.loads(Path('bench/march.json').read_text()))
 rows = []
 number = 0
 for i in range(100):
