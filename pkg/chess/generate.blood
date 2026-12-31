@@ -42,11 +42,11 @@ priv fn safety(p: Board) -> Safety {
     let king = 1u64 << k
     let checks = enemy & ((KNIGHTS[k] & p.knights) | (advance(sideways(king),p.white) & p.pawns))
     if checks != 0 { result.replies = if checks.clear_lowest() == 0 { checks } else { 0 } }
-    let aligned = enemy & (((FILES[k] | RANKS[k]) & p.orthogonal) | ((RISING[k] | FALLING[k]) & p.diagonal))
+    let aligned = enemy & ((SIGHT[k].straight & p.orthogonal) | (SIGHT[k].diagonal & p.diagonal))
     while aligned != 0 {
         let slider = aligned & aligned.wrapping_neg()
         aligned = aligned.clear_lowest()
-        let between = through(k,slider) & ((king-1) ^ (slider-1)) & (BOARD ^ slider)
+        let between = segment(k,slider)
         let blockers = between & (own_bits | enemy)
         if blockers == 0 {
             result.replies = result.replies & (between | slider)
@@ -98,7 +98,9 @@ priv enum Output { List, Count, Walk(u64) }
 
 @inline(never)
 priv fn descend(p: Board, a: u64, b: u64, promotion: u8, depth: u64) -> u64 {
-    traverse(play(p,a,b,promotion),depth-1)
+    let child = play(p,a,b,promotion)
+    if depth == 6 { return routes(child) }
+    traverse(child,depth-1)
 }
 
 @inline(always)
@@ -106,6 +108,8 @@ priv fn visit(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan, a: 
     if mode is .Walk(depth) {
         // At depth two, emit handles all non-pawns as destination sets.
         // Only individual pawn moves (including en passant) reach here.
+        if plan.short { return full_reply(p,a,b,promotion) }
+        if plan.duel { return duel_pawn(p,a,b,promotion) }
         if plan.sparse { return sparse_pawn_reply(p,a,b,promotion,plan.single) }
         if depth == 2 { return full_reply(p,a,b,promotion) }
         return descend(p,a,b,promotion,depth)
@@ -119,6 +123,8 @@ priv fn emit(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan, i: u
     if mode is .Count { return targets.popcount() }
     if targets == 0 { return 0 }
     if mode is .Walk(depth) {
+        if plan.short { return short_pieces(p,plan,i,targets) }
+        if plan.duel { return duel_pieces(p,i,targets) }
         if plan.sparse { return sparse_pieces(p,i,targets,plan.single) }
         if depth == 2 { return piece_replies(p,plan,i,targets) }
     }
@@ -140,6 +146,7 @@ priv const PROMOTIONS: [u8;4] = ['q','r','b','n']
 priv fn pawn_group(p: Board,mut moves: Vec<Move>, targets: u64, delta: i64, mode: Output, plan: ReplyPlan) -> u64 {
     if targets == 0 { return 0 }
     if mode is .Walk(depth) {
+        if plan.short { return short_pawns(p,plan,targets,delta) }
         if depth == 2 && !plan.sparse { return pawn_replies(p,plan,targets,delta) }
     }
     let todo = targets
@@ -177,7 +184,12 @@ priv fn generate(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan) 
     let occupied = us | enemy
     let k = p.king
     let guard = safety(p)
-    let king_targets = king_moves(p)
+    let king_targets: u64 = 0
+    if mode is .Walk(d) && d == 2 && (!plan.sparse || plan.short) && plan.pinned == 0 && guard.replies == BOARD {
+        let attacks = plan.orthogonal_reach | plan.diagonal_reach | KINGS[p.other] | advance(sideways(p.pawns & enemy),!p.white)
+        if p.knights & enemy != 0 { attacks = attacks | horses(p.knights & enemy) }
+        king_targets = KINGS[k] & (BOARD ^ (us | attacks))
+    } else { king_targets = king_moves(p) }
     if p.rights != 0 && guard.replies == BOARD && king_targets != 0 {
         king_targets = king_targets | castle_targets(p,k,occupied,king_targets)
     }
@@ -260,17 +272,24 @@ priv fn has_move(p: Position) -> bool { p.legal_count() != 0 }
 priv fn traverse(p: Board, depth: u64) -> u64 {
     if depth == 1 { return count_moves(p) }
     let unused: Vec<Move> = []
-    let plan = if depth == 2 { prepare_replies(p) } else { ReplyPlan {} }
-    generate(p,mut unused,.Walk(depth),plan)
+    if depth == 2 { return pairs(p) }
+    generate(p,mut unused,.Walk(depth),ReplyPlan {})
+}
+
+@inline(never)
+priv fn pairs(p: Board) -> u64 {
+    let unused: Vec<Move> = []
+    let plan = prepare_replies(p)
+    generate(p,mut unused,.Walk(2),plan)
 }
 
 /// Count all legal lines of exactly this many plies, ignoring draw claims.
 pub fn Position.perft(p: Position, depth: u64) -> u64 {
-    if depth == 0 { 1 } else { traverse(board(p),depth) }
+    if depth == 0 { 1 } else if depth == 5 { routes(board(p)) } else { traverse(board(p),depth) }
 }
 
 /// Count legal lines using the caller's task pool. Split only at the top
-/// of the tree so workers run the same allocation-free serial traversal.
+/// of the tree. Each worker uses independent local storage.
 pub fn Position.perft_parallel(p: Position, depth: u64) -> u64 needs { std.tasks.Tasks } {
     if depth < 4 || std.tasks.Tasks.width() == 1 { return p.perft(depth) }
     let root = board(p)
@@ -301,3 +320,39 @@ pub fn Position.perft_parallel(p: Position, depth: u64) -> u64 needs { std.tasks
     for n in counts { total += n }
     total
 }
+
+priv fn segments() -> [u64;4096] {
+    let table: [u64;4096] = [0;4096]
+    for i in 0..64 {
+        for j in 0..64 {
+            let from = 1u64 << i
+            let to = 1u64 << j
+            table[64*i+j] = line_mask(i,to) & ((from-1) ^ (to-1)) & (BOARD ^ to)
+        }
+    }
+    table
+}
+
+priv const SEGMENTS: [u64;4096] = segments()
+
+@inline(always)
+priv fn segment(i: u64, to: u64) -> u64 {
+    if std.os.target() is .Wasm { return line_mask(i,to) & (((1u64 << i)-1) ^ (to-1)) & (BOARD ^ to) }
+    SEGMENTS[(i << 6) | to.trailing_zeros()]
+}
+
+@derive(Copy)
+priv struct Sight {
+    straight: u64
+    diagonal: u64
+}
+
+priv fn sight_lines() -> [Sight;64] {
+    let table: [Sight;64] = [Sight { straight: 0, diagonal: 0 };64]
+    for i in 0..64 {
+        table[i] = Sight { straight: RANKS[i] | FILES[i], diagonal: RISING[i] | FALLING[i] }
+    }
+    table
+}
+
+priv const SIGHT: [Sight;64] = sight_lines()

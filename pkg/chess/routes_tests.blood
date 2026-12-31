@@ -1,0 +1,36 @@
+namespace chess
+
+test "weighted three-ply prefixes agree with ungrouped traversal" {
+    // Includes returns to the origin, interleaved captures, both castles,
+    // a double push enabling en passant and underpromotions on both sides.
+    for fen in [
+        "7k/8/8/8/8/8/8/K7 w - - 0 1",
+        "5k2/1r6/8/4p3/8/3N4/3P4/4K3 w - - 0 1",
+        "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+        "8/8/8/3k4/1p6/8/2P5/6K1 w - - 0 1",
+        "8/P6k/5K2/8/8/8/6p1/8 w - - 0 1",
+        "2r5/7k/8/8/2B5/8/7K/5R2 b - - 0 1",
+    ] {
+        let p = board(parse(fen)?)
+        assert routes(p) == traverse(p,5)
+    }
+}
+
+test "grouped replies preserve file pins, x-rays, checks and pawn captures" {
+    for fen in [
+        "4k3/8/4p3/8/6N1/8/8/K3R3 w - - 0 1",
+        "4k3/8/4p3/3P4/8/8/8/K3R3 w - - 0 1",
+        "2r4k/8/8/8/2B5/8/2K5/5R2 w - - 0 1",
+        "Q7/6p1/5k2/8/1P6/1K6/8/1q6 w - - 9 58",
+        "3r2k1/pp3pp1/4b2p/4N3/2p5/2q5/P4PPP/6K1 w - - 0 24",
+        "8/7p/8/5k1p/4p2K/8/8/2b5 b - - 1 53",
+    ] {
+        let p = parse(fen)?
+        for m in p.legal() {
+            let q = p.after(m)
+            let n: u64 = 0
+            for reply in q.legal() { n += q.after(reply).legal().len() }
+            assert q.perft(2) == n
+        }
+    }
+}

@@ -53,8 +53,10 @@ priv const BISHOP_INDEX: [SliderIndex;64] = slider_indexes([
 ],false)
 
 @overflow(wrap)
-priv fn bishop_table() -> [u64;5248] {
-    let table: [u64;5248] = [0;5248]
+// Round storage up to powers of two so the native lookup can use a mask.
+// The generated slot range fits without truncation. No move data wraps.
+priv fn bishop_table() -> [u64;8192] {
+    let table: [u64;8192] = [0;8192]
     for i in 0..64 {
         let index = BISHOP_INDEX[i]
         let occ: u64 = 0
@@ -67,12 +69,12 @@ priv fn bishop_table() -> [u64;5248] {
     table
 }
 
-priv const BISHOP_TABLE: [u64;5248] = bishop_table()
+priv const BISHOP_TABLE: [u64;8192] = bishop_table()
 
 @inline(always)
 priv fn bishop_attacks(i: u64, occupied: u64) -> u64 {
     if std.os.target() is .Wasm { return bishop_span(i,occupied) }
-    BISHOP_TABLE[BISHOP_INDEX[i].slot(occupied)]
+    BISHOP_TABLE[BISHOP_INDEX[i].slot(occupied) & 8191]
 }
 
 priv const ROOK_INDEX: [SliderIndex;64] = slider_indexes([
@@ -95,8 +97,8 @@ priv const ROOK_INDEX: [SliderIndex;64] = slider_indexes([
 ],true)
 
 @overflow(wrap)
-priv fn rook_table() -> [u64;102400] {
-    let table: [u64;102400] = [0;102400]
+priv fn rook_table() -> [u64;131072] {
+    let table: [u64;131072] = [0;131072]
     for i in 0..64 {
         let index = ROOK_INDEX[i]
         let occ: u64 = 0
@@ -109,10 +111,10 @@ priv fn rook_table() -> [u64;102400] {
     table
 }
 
-priv const ROOK_TABLE: [u64;102400] = rook_table()
+priv const ROOK_TABLE: [u64;131072] = rook_table()
 
 @inline(always)
 priv fn rook_attacks(i: u64, occupied: u64) -> u64 {
     if std.os.target() is .Wasm { return rook_span(i,occupied) }
-    ROOK_TABLE[ROOK_INDEX[i].slot(occupied)]
+    ROOK_TABLE[ROOK_INDEX[i].slot(occupied) & 131071]
 }

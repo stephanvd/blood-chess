@@ -1,0 +1,107 @@
+namespace chess
+
+// Count three-ply prefixes by the middle move. Within a column of the
+// resulting move matrix we can add path multiplicities before descending.
+// No subtree results or position keys are stored.
+@derive(Copy)
+priv struct Route {
+    first: u64
+    src: u64
+    dst: u64
+    weight: u64
+    slot: u64
+}
+
+@inline(always)
+priv fn ordinary_step(p: Board, a: u64, b: u64, promotion: u8) -> bool {
+    if promotion != 0 { return false }
+    if a == p.king { return b != a+2 && a != b+2 }
+    if p.pawns & (1u64 << a) == 0 { return true }
+    // A double push can give the opponent a capture for just one ply.
+    (1u64 << b) != p.ep && ((a ^ b) != 16 || sideways(1u64 << b) & p.enemy & p.pawns == 0)
+}
+
+priv fn routes(p: Board) -> u64 {
+    let first = Vec.with_capacity<Move>(48)
+    let _ = generate(p,mut first,.List,ReplyPlan {})
+    if first.len() > 64 || first.len() < 3 { return traverse(p,5) }
+    let starts: [u8;4096] = [64;4096]
+    let columns: [u64;4096] = [0;4096]
+    let active = Vec.with_capacity<u64>(64)
+    let children = Vec.with_capacity<Board>(first.len())
+    let moves = Vec.with_capacity<Move>(64)
+    let n: u64 = 0
+    for i in 0..first.len() {
+        let m = first[i]
+        let a = index(m.src)
+        let b = index(m.dst)
+        let q = play(p,a,b,m.promotion)
+        if ordinary_step(p,a,b,m.promotion) {
+            starts[a*64+b] = i.to_u8()
+            moves.clear()
+            let _ = generate(q,mut moves,.List,ReplyPlan {})
+            for reply in moves {
+                let x = index(reply.src)
+                let y = index(reply.dst)
+                if !ordinary_step(q,x,y,reply.promotion) || y == b {
+                    n += descend(q,x,y,reply.promotion,4)
+                    continue
+                }
+                let key = x*64+y
+                if columns[key] == 0 { active.push(key) }
+                columns[key] = columns[key] | (1u64 << i)
+            }
+        } else { n += traverse(q,4) }
+        children.push(q)
+    }
+    let slots: [u16;8192] = [0;8192]
+    let batch = Vec.with_capacity<Route>(256)
+    let boards = Vec.filled(first.len(),p.clone())
+    for key in active {
+        let x = key >> 6
+        let y = key & 63
+        let todo = columns[key]
+        batch.clear()
+        while todo != 0 {
+            let i = todo.trailing_zeros()
+            todo = todo.clear_lowest()
+            let a = index(first[i].src)
+            let b = index(first[i].dst)
+            let q = play(children[i],x,y,0)
+            moves.clear()
+            let _ = generate(q,mut moves,.List,ReplyPlan {})
+            for last in moves {
+                let c = index(last.src)
+                let d = index(last.dst)
+                let slot: u64 = 8192
+                if c == b {
+                    // Same piece twice. An empty intermediate square
+                    // leaves no trace, even if the piece returns home.
+                    if (1u64 << b) & (p.enemy | p.pawns) == 0 && ordinary_step(q,c,d,last.promotion) {
+                        slot = 4096+a*64+d
+                    }
+                } else {
+                    // Two independent moves. Merge only when both orders
+                    // actually occur, so checks and pins are respected.
+                    let j = starts[c*64+d].to_u64()
+                    if j < 64 && d != y && d != x && a != y && ordinary_step(q,c,d,last.promotion) {
+                        slot = if i < j { i*64+j } else { j*64+i }
+                    }
+                }
+                if slot == 8192 { n += descend(q,c,d,last.promotion,3); continue }
+                let seen = slots[slot].to_u64()
+                if seen != 0 { batch[seen-1].weight += 1 }
+                else {
+                    batch.push(Route { first: i, src: c, dst: d, weight: 1, slot })
+                    slots[slot] = batch.len().to_u16()
+                }
+            }
+            boards[i] = q
+        }
+        for r in batch {
+            n += r.weight * descend(boards[r.first],r.src,r.dst,0,3)
+            slots[r.slot] = 0
+        }
+    }
+    n
+}

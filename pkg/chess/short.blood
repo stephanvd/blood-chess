@@ -1,0 +1,83 @@
+namespace chess
+
+// Pawns, knights and kings cannot pin a reply piece. The responding side
+// may have any material. A quiet king destination cannot block a slider
+// because it would have been illegal to enter an attacked square.
+@inline(never)
+@overflow(wrap)
+priv fn short_pawns(p: Board, plan: ReplyPlan, targets: u64, delta: i64) -> u64 {
+    let todo = targets
+    let n: u64 = 0
+    let k = p.other
+    let king = 1u64 << k
+    let masks = plan.orthogonal_reach | plan.diagonal_reach
+    while todo != 0 {
+        let b = todo.trailing_zeros()
+        let a = step(b,-delta)
+        let from = 1u64 << a
+        let to = todo & todo.wrapping_neg()
+        todo = todo.clear_lowest()
+        if to & BACK_RANKS != 0 {
+            for promotion in PROMOTIONS { n += full_reply(p,a,b,promotion) }
+            continue
+        }
+        if p.ep == to || ((a ^ b) == 16 && sideways(to) & p.enemy & p.pawns != 0) { n += full_reply(p,a,b,0); continue }
+        let enemy = p.us ^ from ^ to
+        let us = p.enemy & (BOARD ^ to)
+        let attacks = plan.king_threats | advance(sideways(((p.us & p.pawns) ^ from) | to),p.white)
+        let allowed = if attacks & king != 0 { to } else { BOARD ^ us }
+        let pawns = p.pawns & us
+        n += (KINGS[k] & (BOARD ^ (attacks | us))).popcount() + pawn_total(pawns,pawns,enemy,us | enemy,allowed,!p.white)
+        if (from | to) & masks == 0 && to & p.enemy == 0 && attacks & king == 0 {
+            n += plan.mobility
+        } else { n += piece_moves(p,us,us | enemy,allowed) }
+    }
+    n
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn short_pieces(p: Board, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+    let rest = p.us ^ (1u64 << i)
+    let occupied = rest | p.enemy
+    let pawn_attacks = advance(sideways(p.us & p.pawns),p.white)
+    let danger = pawn_attacks | horses(rest & p.knights)
+    let knight = i != p.king
+    if knight { danger = danger | KINGS[p.king] }
+    let k = p.other
+    let ring = KINGS[k] & (BOARD ^ danger)
+    let quiet = targets & (BOARD ^ (p.enemy | (if knight { KNIGHTS[k] } else { 0 })))
+    let todo = targets ^ quiet
+    let n: u64 = 0
+    if quiet != 0 {
+        let pawns = p.pawns & p.enemy
+        let allowed = BOARD ^ p.enemy
+        let safe = ring & allowed
+        let count = quiet.popcount()
+        n += quiet_pawn_replies(pawns,rest,occupied,quiet,!p.white)
+        if (quiet | (1u64 << i)) & (plan.orthogonal_reach | plan.diagonal_reach) == 0 {
+            n += count * plan.mobility
+        } else if knight {
+            n += slider_replies(p.orthogonal & p.enemy,occupied,allowed,quiet,true)
+            n += slider_replies(p.diagonal & p.enemy,occupied,allowed,quiet,false)
+            n += count * knight_moves(p.knights & p.enemy,allowed)
+        } else { n += count * piece_moves(p,p.enemy,occupied,allowed) }
+        while quiet != 0 {
+            let b = quiet.trailing_zeros()
+            n += (safe & (BOARD ^ (if knight { KNIGHTS[b] } else { KINGS[b] }))).popcount()
+            quiet = quiet.clear_lowest()
+        }
+    }
+    while todo != 0 {
+        let b = todo.trailing_zeros()
+        let to = todo & todo.wrapping_neg()
+        todo = todo.clear_lowest()
+        let attacks = if knight { KNIGHTS[b] } else { KINGS[b] }
+        let us = p.enemy & (BOARD ^ to)
+        let allowed = if knight && attacks & (1u64 << k) != 0 { to } else { BOARD ^ us }
+        let pawns = p.pawns & us
+        n += (ring & (BOARD ^ (attacks | us))).popcount() + piece_moves(p,us,occupied | to,allowed) +
+            pawn_total(pawns,pawns,rest | to,occupied | to,allowed,!p.white)
+    }
+    n
+}

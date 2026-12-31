@@ -1,0 +1,97 @@
+namespace chess
+
+// With at most one slider per side, the attacking slider is the only
+// possible source of a pin. No ray scan or general reply plan is needed.
+@inline(always)
+priv fn span(p: Board, role: u64, i: u64, occupied: u64) -> u64 {
+    let moves: u64 = 0
+    if role & p.orthogonal != 0 { moves = rook_attacks(i,occupied) }
+    if role & p.diagonal != 0 { moves = moves | bishop_attacks(i,occupied) }
+    moves
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn duel_count(p: Board, us: u64, enemy: u64, danger: u64, slider: u64, role: u64, checker: u64) -> u64 {
+    let k = p.other
+    let king = 1u64 << k
+    let occupied = us | enemy
+    let attacked_squares = danger
+    let allowed = if danger & king != 0 { checker } else { BOARD ^ us }
+    let pinned: u64 = 0
+    let line: u64 = BOARD
+    if slider != 0 {
+        attacked_squares = attacked_squares | span(p,role,slider.trailing_zeros(),occupied ^ king)
+        if (role & p.orthogonal != 0 && slider & (RANKS[k] | FILES[k]) != 0) ||
+            (role & p.diagonal != 0 && slider & (RISING[k] | FALLING[k]) != 0) {
+            line = through(k,slider)
+            let path = line & ((king-1) ^ (slider-1))
+            let blockers = path & occupied & (BOARD ^ slider)
+            if blockers == 0 { allowed = allowed & (path | slider) }
+            else if blockers.clear_lowest() == 0 { pinned = blockers & us }
+        }
+    }
+    let n = (KINGS[k] & (BOARD ^ (us | attacked_squares))).popcount()
+    let reply = us & (p.orthogonal | p.diagonal)
+    if reply != 0 {
+        let reach = span(p,reply,reply.trailing_zeros(),occupied)
+        n += (reach & allowed & (if pinned & reply != 0 { line } else { BOARD })).popcount()
+    }
+    let pawns = p.pawns & us
+    if pawns == 0 { return n }
+    let free = pawns & (BOARD ^ pinned)
+    n += pawn_total(free,free,enemy,occupied,allowed,!p.white)
+    if pawns & pinned != 0 { n += pawn_total(pawns & pinned,pawns & pinned,enemy,occupied,allowed & line,!p.white) }
+    n
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn duel_pawn(p: Board, a: u64, b: u64, promotion: u8) -> u64 {
+    let to = 1u64 << b
+    if promotion != 0 || p.ep == to || ((a ^ b) == 16 && sideways(to) & p.enemy & p.pawns != 0) { return full_reply(p,a,b,promotion) }
+    let pawns = ((p.pawns & p.us) ^ (1u64 << a)) | to
+    let danger = KINGS[p.king] | advance(sideways(pawns),p.white)
+    let slider = (p.diagonal | p.orthogonal) & p.us
+    duel_count(p,p.enemy & (BOARD ^ to),p.us ^ (1u64 << a) ^ to,danger,slider,slider,to)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn duel_pieces(p: Board, i: u64, targets: u64) -> u64 {
+    let moving = i != p.king
+    let slider = (p.diagonal | p.orthogonal) & p.us
+    let base = advance(sideways(p.pawns & p.us),p.white) | (if moving { KINGS[p.king] } else { 0 })
+    let rest = p.us ^ (1u64 << i)
+    let todo = targets
+    let n: u64 = 0
+    if moving {
+        // With the only slider lifted, non-capturing landings off the
+        // king's lines cannot give check or pin anything.
+        let k = p.other
+        let king = 1u64 << k
+        let lines: u64 = 0
+        if slider & p.orthogonal != 0 { lines = RANKS[k] | FILES[k] }
+        if slider & p.diagonal != 0 { lines = lines | RISING[k] | FALLING[k] }
+        let quiet = todo & (BOARD ^ (lines | p.enemy))
+        todo = todo ^ quiet
+        let occupied = rest | p.enemy
+        let reply = p.enemy & (p.diagonal | p.orthogonal)
+        let safe = KINGS[k] & (BOARD ^ (base | p.enemy))
+        n += quiet_pawn_replies(p.pawns & p.enemy,rest,occupied,quiet,!p.white)
+        while quiet != 0 {
+            let b = quiet.trailing_zeros()
+            let to = quiet & quiet.wrapping_neg()
+            n += (safe & (BOARD ^ span(p,slider,b,occupied ^ king))).popcount()
+            if reply != 0 { n += (span(p,reply,reply.trailing_zeros(),occupied | to) & (BOARD ^ p.enemy)).popcount() }
+            quiet = quiet.clear_lowest()
+        }
+    }
+    while todo != 0 {
+        let to = todo & todo.wrapping_neg()
+        let danger = if moving { base } else { base | KINGS[todo.trailing_zeros()] }
+        n += duel_count(p,p.enemy & (BOARD ^ to),rest | to,danger,if moving { to } else { slider },slider,0)
+        todo = todo.clear_lowest()
+    }
+    n
+}
