@@ -1,0 +1,6 @@
+Package {
+    name: "chess_parallel"
+    version: "0.1.0"
+    caps: [.Scheduler]
+    deps: [Dep { name: "chess" }]
+}

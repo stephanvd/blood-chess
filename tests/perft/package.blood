@@ -2,5 +2,8 @@ Package {
     name: "browser_perft"
     caps: [.Stdio, .Env, .Scheduler]
     ffi: Ffi { symbols: ["count"] }
-    deps: [Dep { name: "chess" }]
+    deps: [
+        Dep { name: "chess" }
+        Dep { name: "chess_parallel", caps: [.Scheduler] }
+    ]
 }

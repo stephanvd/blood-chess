@@ -1,1 +1,1 @@
-Package { name: "chess", caps: [] }
+Package { name: "chess", version: "0.1.0", caps: [] }

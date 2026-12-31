@@ -1,0 +1,25 @@
+namespace chess_parallel
+
+/// Count legal lines using the caller's task pool. Each worker uses the
+/// same uncached counter as a serial caller, with independent storage.
+pub fn perft(p: chess.Position, depth: u64) -> u64 needs { std.tasks.Tasks } {
+    if depth < 4 || std.tasks.Tasks.width() == 1 { return p.perft(depth) }
+    let moves = p.legal()
+    if moves.is_empty() { return 0 }
+    // A second ply balances large subtrees and narrow roots. For most
+    // depth-four positions, distributing just the first ply costs less.
+    let counts = if depth >= 5 || moves.len() < std.tasks.Tasks.width() {
+        let branches = Vec.with_capacity<chess.Position>(moves.len()*32)
+        for m in moves {
+            let child = p.after(m)
+            for reply in child.legal() { branches.push(child.after(reply)) }
+        }
+        if branches.is_empty() { return 0 }
+        std.tasks.par_map_dynamic(branches,2) { b => b.perft(depth-2) }
+    } else {
+        std.tasks.par_map_dynamic(moves,1) { m => p.after(m).perft(depth-1) }
+    }
+    let total: u64 = 0
+    for n in counts { total += n }
+    total
+}

@@ -70,7 +70,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
             }
             if verify && depth == 1 { verify_notation(p)? }
             let n = if parallel {
-                provide { std.tasks.PoolTasks } { p.perft_parallel(depth) }
+                provide { std.tasks.PoolTasks } { chess_parallel.perft(p,depth) }
             } else if cached { p.perft_cached(depth) } else { p.perft(depth) }
             let ns = std.perf.now_ns() - start
             std.sys.Stdio.write_out("$n $ns\n")?
@@ -120,10 +120,10 @@ test "promotion can pin a rook along the vacated file" {
 test "parallel traversal agrees on shallow, wide, forced and terminal positions" {
     provide { std.tasks.PoolTasks } {
         let start = chess.parse(chess.START)?
-        assert start.perft_parallel(0) == 1
-        assert start.perft_parallel(3) == 8902
-        assert start.perft_parallel(4) == 197281
-        assert start.perft_parallel(5) == 4865609
+        assert chess_parallel.perft(start,0) == 1
+        assert chess_parallel.perft(start,3) == 8902
+        assert chess_parallel.perft(start,4) == 197281
+        assert chess_parallel.perft(start,5) == 4865609
         for fen in [
             fixture(1), fixture(2), fixture(3), fixture(6),
             "k7/8/1K6/8/8/8/8/8 b - - 0 1",
@@ -131,7 +131,7 @@ test "parallel traversal agrees on shallow, wide, forced and terminal positions"
             "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1",
         ] {
             let p = chess.parse(fen)?
-            assert p.perft_parallel(4) == p.perft(4)
+            assert chess_parallel.perft(p,4) == p.perft(4)
         }
     }
 }

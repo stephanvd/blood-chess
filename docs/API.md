@@ -1,12 +1,12 @@
 # Using blood-chess
 
-The package is named `chess`. It has no package dependencies and requests no capabilities. With [Blood 0.0.28](https://github.com/anomalyco/blood) installed, run this inside your own Blood package to pin the benchmark version.
+The package is named `chess`. It has no package dependencies and requests no capabilities. With [Blood 0.0.28](https://github.com/anomalyco/blood) installed, run this inside your own Blood package to install the core library.
 
 ```sh
-blood pkg add github:stephanvd/blood-chess@b55fcc36161b04ec8b29013b8105dd74fd1235a5 --path pkg/chess --name chess
+blood pkg add github:stephanvd/blood-chess@v0.1.0 --path pkg/chess
 ```
 
-Add this test under your package namespace and run `blood test`.
+Commit the updated `package.blood` and `package.lock` with your project. Add this test under your package namespace and run `blood test`.
 
 ```blood
 test "play e4" {
@@ -33,16 +33,26 @@ test "play e4" {
 
 At five plies remaining, the serial traversal can group legal three-move prefixes by their middle move and count equivalent routes together. This uses temporary, call-local storage. It never keeps completed subtree counts. In pure pawn endings it skips the route table and tracks only the two kings, pawns, side to move and en passant target until promotion.
 
-`p.perft_cached(depth)` is a separate serial entry point. Its bounded table is local to one call. To split work by subtree, use the task pool with a caller that can provide scheduling.
+`p.perft_cached(depth)` is a separate serial entry point. Its bounded table is local to one call.
+
+## Parallel perft
+
+For native applications, add `chess_parallel` alongside `chess` at the same tag. If your application declares a `caps` list, include `.Scheduler` there. The command grants scheduler access to the add-on only.
+
+```sh
+blood pkg add github:stephanvd/blood-chess@v0.1.0 --path pkg/chess_parallel --caps Scheduler
+```
 
 ```blood
-provide { std.tasks.PoolTasks } {
-    let p = chess.parse("startpos")?
-    assert p.perft_parallel(5) == 4865609
+test "parallel perft" {
+    provide { std.tasks.PoolTasks } {
+        let p = chess.parse("startpos")?
+        assert chess_parallel.perft(p,5) == 4865609
+    }
 }
 ```
 
-The pool path uses the regular uncached counter in each worker. See [the benchmark guide](../bench/README.md) for sizing and examples.
+If you used the development version, replace `p.perft_parallel(depth)` with `chess_parallel.perft(p,depth)`. The caller provides the task pool. Workers count independent subtrees using the uncached core. Depths below four and pools with one worker use serial perft.
 
 ## Run the standalone checks
 
@@ -53,6 +63,7 @@ blood check
 blood test
 blood test --engine native
 blood lint
+./tests/install.sh
 node tests/reference-perft.cjs --deep --parallel --cached
 mkdir -p target
 blood build endgames.main --release -o target/endgames
@@ -62,5 +73,7 @@ export NODE_PATH="$PWD/target/reference/node_modules"
 node tests/notation-benchmark.cjs
 CHROMIUM=/usr/bin/chromium node --test tests/perft.cjs
 ```
+
+The installation test creates a temporary Git repository and checks a fresh consumer before and after adding parallel support. To test a published version instead, run `./tests/install.sh github:stephanvd/blood-chess@v0.1.0`.
 
 The browser check uses a local Chromium executable. The reference scripts fetch pinned test files on first use and verify SHA-256 digests. The endgame verifier builds a reverse reachability graph for kings plus at most one other piece. Its graph algorithm and the board share a legal generator, so also run the independent move-count checks.
