@@ -12,7 +12,7 @@ A few rounds later, we had **337/337**. That told us exactly how fast our code w
 
 We froze the source, picked a different month of chess games and tried another 100. We timed each position 63 times and compared our median with the faster of two chessbit builds on that position.
 
-![Blood won 34 of 34 openings, 31 of 33 middlegames and 33 of 33 endings against the faster chessbit build on each position.](launch/benchmark.png)
+![Blood won 98 of 100 unseen positions, including 34 of 34 openings, 31 of 33 middlegames and 33 of 33 endings against the faster chessbit build on each position.](launch/benchmark.png)
 
 **98/100.** On one thread we counted 2.46 billion legal move sequences per second across the new sample.
 
@@ -125,7 +125,7 @@ That’s also why “a billion nodes” needs a definition. These are legal sequ
 
 This is from game five of Kasparov–Deep Blue, 1997. White’s queen starts on e2. We tried two hypothetical moves.
 
-![After Qe3 the bishop on e7 is pinned and Black has 40 replies. After Qd3 the bishop is free and Black has 44.](docs/art/pin.png)
+![After Qe3 the bishop on e7 is pinned and Black has 40 replies. After Qd3 the bishop can move to six highlighted squares and Black has 44 replies.](docs/art/pin.png)
 
 After **Qe3**, the bishop on e7 is stuck. Move it and the queen checks the king on e8.
 

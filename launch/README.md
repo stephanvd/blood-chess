@@ -1,8 +1,8 @@
 # Launch copy
 
-Use after the repository is public. Attach [the 1600 × 900 card](benchmark.png) to the standalone post or the first post of the thread.
+Attach [the 1600 × 900 card](benchmark.png) to the standalone post or the first post of the thread.
 
-**Alt text** — Each block is one unseen position. Blood beat the faster chessbit build in 34 of 34 openings, 31 of 33 middlegames and 33 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
+**Alt text** — Each mark represents one unseen position. Red drops are Blood wins and ivory crosses are chessbit wins. Blood beat the faster chessbit build in 34 of 34 openings, 31 of 33 middlegames and 33 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
 
 ## Standalone post
 
@@ -89,4 +89,6 @@ https://github.com/stephanvd/blood-chess
 
 ## Rebuild the visuals
 
-From the repository root with Python 3, Lato, DejaVu Sans and librsvg’s `rsvg-convert` installed, run `python3 launch/card.py`. For the two article diagrams, use `target/venv/bin/python docs/art/boards.py` with the chess dependency from [the sampling instructions](../bench/README.md#rebuild-the-holdout).
+Run `uv run docs/art/render.py` from the repository root on Linux with DejaVu Sans, Fontconfig and librsvg’s `rsvg-convert` installed. The script draws all three PNGs from the archived benchmarks. It downloads the pinned Anton and OpenMono fonts from the Blood repository on first use and verifies their checksums.
+
+The [12-second launch film](../README.md) is a GitHub video attachment. It plays directly in the README.
