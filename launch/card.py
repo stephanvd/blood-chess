@@ -4,7 +4,7 @@ from pathlib import Path
 from statistics import median
 import subprocess
 
-data=json.loads(Path('bench/runs/match.json').read_text())
+data=json.loads(Path('bench/runs/fresh.json').read_text())
 cases=data['cases']
 samples=data['samples_ns']
 bg='#102325'
@@ -29,7 +29,7 @@ text(69,92,'♞',80,mint,400,font='DejaVu Sans')
 text(160,79,'blood-chess',43)
 text(1520,77,'SINGLE THREAD    /    NO TRANSPOSITION CACHE',25,muted,700,'end')
 rect(80,122,1440,2,'#345052')
-wins=sum(win(i) for i in range(37,137))
+wins=sum(win(i) for i in range(len(cases)))
 text(80,235,f'{wins} wins in 100 unseen positions',92,paper,900)
 text(83,301,'Blood vs the faster of two chessbit builds on each position',42,muted,400)
 for j,(phase,label) in enumerate([('opening','Openings'),('middle','Middlegames'),('ending','Endings')]):

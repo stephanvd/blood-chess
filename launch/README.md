@@ -2,19 +2,17 @@
 
 Use after the repository is public. Attach [the 1600 × 900 card](benchmark.png) to the standalone post or the first post of the thread.
 
-**Alt text** — On 100 previously unseen positions, blood-chess beat the faster chessbit build in 31 of 34 openings, 22 of 33 middlegames and 8 of 33 endings. Each square shows one result. Each comparison uses median single-thread perft time across 63 passes.
+**Alt text** — Each block is one unseen position. Blood beat the faster chessbit build in 34 of 34 openings, 32 of 33 middlegames and 31 of 33 endings. Each result compares median single-thread perft time across 63 passes on a Xeon E3-1270 v6.
 
 ## Standalone post
 
-I built a chess library in Blood. 1.73 billion legal move sequences/sec on one thread.
+I built a chess library in Blood. It counts 2.43 billion legal move sequences/sec on one thread.
 
-I beat chessbit on 37/37 positions. Twice.
+It beat chessbit on all 137 positions I’d optimized for.
 
-On the rerun I lost one by 151 nanoseconds.
+So I froze the code and tried 100 new ones.
 
-Then I tried 100 unseen positions. I won 61.
-
-The endings hurt.
+97 wins. One loss took 4.474 µs.
 
 https://github.com/stephanvd/blood-chess
 
@@ -24,7 +22,7 @@ https://github.com/stephanvd/blood-chess
 
 I got to 37/37.
 
-Then I found out what I’d actually optimized for.
+Then I tried 100 games from Lichess and lost 39 of them.
 
 ---
 
@@ -44,41 +42,45 @@ Seven plies from the starting position there are exactly 3,195,901,860 legal seq
 
 “Beat chessbit”
 
-My favorite shortcut is easiest to see on move one. Compare 1.Nf3 with 1.Nh3.
+My favorite shortcut involves two knights and a pawn.
 
 ---
 
-**4/7** After either move, Black has the same 20 replies.
+**4/7** Play both lines.
 
-So I counted them once. For some groups of moves a single multiplication gives me the exact total.
+1.Nf3 d5 2.Nc3
 
-On the standard suite I went from 38M to 1.73B leaves/sec across four versions. One thread. No transposition table.
+1.Nc3 d5 2.Nf3
 
----
+Same board. Same player to move. Both paths count.
 
-**5/7** I beat both chessbit builds on all 37 positions twice. Then I reran the comparison from the standalone repo.
-
-Game 3, Kasparov–Deep Blue, ply 79.
-
-chessbit took 284.839 µs. My code took 284.990 µs.
-
-There went the sweep. By 151 nanoseconds.
+There are 669 ways to play the next two plies. I count them once, multiply by two and move on. No transposition table.
 
 ---
 
-**6/7** I froze the library and sampled 100 different Lichess games. Stockfish checked every count.
+**5/7** I’d won just 8 of 33 endings in that first batch. If you only have a king and a knight, which of my pieces can you pin?
 
-Openings 31/34
-Middlegames 22/33
-Endings 8/33
+That’s a pretty short list.
 
-I’d given the endings an extra ply. So I tried them again at the same depth as the others. Still only 12/33.
+I gave sparse positions their own counting paths.
 
 ---
 
-**7/7** I put the Blood source, earlier versions, benchmark drivers and every timing online.
+**6/7** I eventually hit 137/137 twice. All development data by then.
 
-I’d love to see how this behaves on another CPU. Especially the endings.
+So I froze the source, sampled a new month of Lichess games and committed the Stockfish counts before timing anything.
+
+34/34 openings
+
+32/33 middlegames
+
+31/33 endings
+
+---
+
+**7/7** One loss was a king against a king and two pawns. My code took 4.474 µs. chessbit took 3.977 µs.
+
+I put the Blood source, benchmark drivers and raw timings online. I’d love to see how this behaves on another CPU.
 
 https://github.com/stephanvd/blood-chess
 
