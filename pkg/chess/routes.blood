@@ -27,7 +27,8 @@ priv fn routes(p: Board) -> u64 {
     }
     let first = Vec.with_capacity<Move>(48)
     let _ = generate(p,mut first,.List,ReplyPlan {})
-    if first.len() > 64 || first.len() < 3 { return traverse(p,5) }
+    // Even two king escapes can converge on several common squares.
+    if first.len() > 64 || first.len() < 2 { return traverse(p,5) }
     let starts: [u8;4096] = [64;4096]
     let columns: [u64;4096] = [0;4096]
     let active = Vec.with_capacity<u64>(64)

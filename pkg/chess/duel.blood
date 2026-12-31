@@ -1,6 +1,6 @@
 namespace chess
 
-// With at most one slider per side, the attacking slider is the only
+// With no knights and just one attacking slider, that slider is the only
 // possible source of a pin. No ray scan or general reply plan is needed.
 @inline(always)
 priv fn span(p: Board, role: u64, i: u64, occupied: u64) -> u64 {
@@ -33,9 +33,11 @@ priv fn duel_count(p: Board, us: u64, enemy: u64, danger: u64, slider: u64, role
     }
     let n = (KINGS[k] & (BOARD ^ (us | attacked_squares))).popcount()
     let reply = us & (p.orthogonal | p.diagonal)
-    if reply != 0 {
-        let reach = span(p,reply,reply.trailing_zeros(),occupied)
-        n += (reach & allowed & (if pinned & reply != 0 { line } else { BOARD })).popcount()
+    while reply != 0 {
+        let bit = reply & reply.wrapping_neg()
+        let reach = span(p,bit,reply.trailing_zeros(),occupied)
+        n += (reach & allowed & (if pinned & bit != 0 { line } else { BOARD })).popcount()
+        reply = reply.clear_lowest()
     }
     let pawns = p.pawns & us
     if pawns == 0 { return n }
@@ -76,14 +78,13 @@ priv fn duel_pieces(p: Board, i: u64, targets: u64) -> u64 {
         let quiet = todo & (BOARD ^ (lines | p.enemy))
         todo = todo ^ quiet
         let occupied = rest | p.enemy
-        let reply = p.enemy & (p.diagonal | p.orthogonal)
+        n += slider_replies(p.enemy & p.orthogonal,occupied,BOARD ^ p.enemy,quiet,true)
+        n += slider_replies(p.enemy & p.diagonal,occupied,BOARD ^ p.enemy,quiet,false)
         let safe = KINGS[k] & (BOARD ^ (base | p.enemy))
         n += quiet_pawn_replies(p.pawns & p.enemy,rest,occupied,quiet,!p.white)
         while quiet != 0 {
             let b = quiet.trailing_zeros()
-            let to = quiet & quiet.wrapping_neg()
             n += (safe & (BOARD ^ span(p,slider,b,occupied ^ king))).popcount()
-            if reply != 0 { n += (span(p,reply,reply.trailing_zeros(),occupied | to) & (BOARD ^ p.enemy)).popcount() }
             quiet = quiet.clear_lowest()
         }
     }

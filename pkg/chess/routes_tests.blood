@@ -34,3 +34,21 @@ test "grouped replies preserve file pins, x-rays, checks and pawn captures" {
         }
     }
 }
+
+test "king escapes converge and a lone slider can pin either defender" {
+    // Stockfish 19 counts. The first root has exactly two legal moves.
+    let escapes = parse("8/P7/8/1R4pk/6p1/4P1P1/1P3PK1/8 b - - 0 45")?
+    assert escapes.legal().len() == 2
+    assert escapes.perft(5) == 27812
+    assert parse("8/1R1k1p2/5Pp1/8/7K/2bp2P1/6r1/8 b - - 1 49")?.perft(5) == 575953
+    for fen in [
+        "4k3/3rb3/8/8/8/8/8/K3R3 w - - 0 1",
+        "4k3/3br3/8/8/8/8/8/K3R3 w - - 0 1",
+        "4k3/3br3/8/8/B7/8/8/1K6 w - - 0 1",
+    ] {
+        let p = parse(fen)?
+        let n: u64 = 0
+        for m in p.legal() { n += p.after(m).legal().len() }
+        assert p.perft(2) == n
+    }
+}
