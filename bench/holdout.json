@@ -1,0 +1,802 @@
+[
+  {
+    "game": 1,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn2kb1r/pbpp1p1p/1p2p1q1/7p/3PP1B1/P1N2N2/1PP2PPP/R2QK2R w KQkq - 2 9",
+    "depth": 4,
+    "nodes": 1918058
+  },
+  {
+    "game": 4,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "7r/pp2k1p1/2p3p1/8/3P4/2P1P1bP/PP1K2P1/R4r2 w - - 0 24",
+    "depth": 4,
+    "nodes": 533310
+  },
+  {
+    "game": 10,
+    "phase": "ending",
+    "ply": 83,
+    "fen": "8/5pk1/5qb1/8/Qp6/8/5PP1/6K1 b - - 3 42",
+    "depth": 5,
+    "nodes": 13538095
+  },
+  {
+    "game": 11,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn2kb1r/pp2pp1p/2pp2p1/q4bB1/3P4/2P2N1P/PP1nQPP1/R3KB1R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 2720930
+  },
+  {
+    "game": 12,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r5k1/3b2pp/r1p1p3/P1RpPp2/8/2K5/2P2PPP/R7 w - - 1 24",
+    "depth": 4,
+    "nodes": 281011
+  },
+  {
+    "game": 15,
+    "phase": "ending",
+    "ply": 96,
+    "fen": "8/8/6r1/1P1R4/1K6/8/2P3p1/7k w - - 0 49",
+    "depth": 5,
+    "nodes": 2295906
+  },
+  {
+    "game": 16,
+    "phase": "opening",
+    "ply": 14,
+    "fen": "rnb1k2r/ppp2ppp/8/2bp4/4nN1q/1P4P1/PBP1PP1P/RN1QKB1R w KQkq - 1 8",
+    "depth": 4,
+    "nodes": 3082647
+  },
+  {
+    "game": 17,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "5rk1/4bppp/1p6/3pPp2/pP1P1P2/P1r2N2/5R1P/R5K1 w - - 0 24",
+    "depth": 4,
+    "nodes": 538872
+  },
+  {
+    "game": 33,
+    "phase": "ending",
+    "ply": 73,
+    "fen": "8/6k1/2P5/8/8/1P2R2p/P2K4/7r b - - 0 37",
+    "depth": 5,
+    "nodes": 1286229
+  },
+  {
+    "game": 35,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqk2r/pp3ppp/2nb1n2/3p4/B3p3/5N2/PPPP1PPP/RNBQR1K1 w kq - 2 9",
+    "depth": 4,
+    "nodes": 1232824
+  },
+  {
+    "game": 36,
+    "phase": "middle",
+    "ply": 42,
+    "fen": "1r2k2r/p5pp/8/4p3/1P2b3/3Q3P/PP2N1q1/1RB1KR2 w k - 1 22",
+    "depth": 4,
+    "nodes": 2084519
+  },
+  {
+    "game": 42,
+    "phase": "ending",
+    "ply": 134,
+    "fen": "8/8/8/PKQ4p/6k1/1qP5/8/8 w - - 18 68",
+    "depth": 5,
+    "nodes": 337336
+  },
+  {
+    "game": 43,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qkb1r/ppp2ppp/3p4/2n5/3p4/1P3PPN/PBP4P/RN1QK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 914182
+  },
+  {
+    "game": 44,
+    "phase": "middle",
+    "ply": 45,
+    "fen": "3r1rk1/pp4p1/4p2p/2p1q3/4P3/1Pp5/P1P1Q1P1/1K1R3R b - - 1 23",
+    "depth": 4,
+    "nodes": 2250755
+  },
+  {
+    "game": 47,
+    "phase": "ending",
+    "ply": 110,
+    "fen": "8/6K1/1p1k4/8/5n1Q/4P3/8/8 w - - 0 56",
+    "depth": 5,
+    "nodes": 1750944
+  },
+  {
+    "game": 48,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r2qkb1r/p1p2ppp/2p1b3/3p4/4n3/5N2/PPP2PPP/RNBQK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1913802
+  },
+  {
+    "game": 49,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "2krr3/ppq4p/3p3b/P1pP1bp1/1PPp1p2/3P1B1P/2QB1PP1/1R3RK1 w - - 0 24",
+    "depth": 4,
+    "nodes": 1352007
+  },
+  {
+    "game": 60,
+    "phase": "ending",
+    "ply": 96,
+    "fen": "8/8/p7/6p1/2p2k2/P1Rbr2P/7K/8 w - - 4 49",
+    "depth": 5,
+    "nodes": 745416
+  },
+  {
+    "game": 62,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qkbnr/3p1p1p/p1b1p1p1/1p2P3/8/3B1N2/PPP2PPP/RNBQK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1509058
+  },
+  {
+    "game": 63,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "rn5B/p6p/p7/4Qp2/7k/1P5P/3P1Pb1/RN2K1NR w KQ - 1 24",
+    "depth": 4,
+    "nodes": 282510
+  },
+  {
+    "game": 65,
+    "phase": "ending",
+    "ply": 89,
+    "fen": "2r5/1R2k3/7R/8/3P2N1/6P1/5PKP/8 b - - 2 45",
+    "depth": 5,
+    "nodes": 686910
+  },
+  {
+    "game": 68,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r2qk2r/ppp1b1pp/2nppn2/4p1B1/4P3/2PP1N1P/PP3PP1/RN1QK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1236239
+  },
+  {
+    "game": 74,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "2r2rk1/6p1/pq2p1pp/1p1pP3/b1nP1PP1/2P1BN2/4Q2P/R1R3K1 w - - 2 24",
+    "depth": 4,
+    "nodes": 1805746
+  },
+  {
+    "game": 105,
+    "phase": "ending",
+    "ply": 80,
+    "fen": "8/8/8/4R3/pP1B4/k4N1P/2Q3P1/7K w - - 0 41",
+    "depth": 5,
+    "nodes": 586125
+  },
+  {
+    "game": 106,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qk1nr/pbp1p1bp/1p3pp1/3p4/4P1PN/5Q1P/PPPP1P2/R1B1KB1R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1049438
+  },
+  {
+    "game": 108,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r2q1rk1/5p1p/b3p1p1/p3P1P1/1p1p4/3PP1P1/PPp1K3/R1B2Q1R w - - 0 24",
+    "depth": 4,
+    "nodes": 751286
+  },
+  {
+    "game": 109,
+    "phase": "ending",
+    "ply": 120,
+    "fen": "8/3k4/PQ6/2P5/3P4/8/3KP1B1/1R4N1 w - - 1 61",
+    "depth": 5,
+    "nodes": 958789
+  },
+  {
+    "game": 112,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn2k1nr/pbp1bppp/1p2p3/8/2BPP3/2N2N2/PP3PPP/R2QK2R w KQ - 1 9",
+    "depth": 4,
+    "nodes": 1939167
+  },
+  {
+    "game": 113,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "5rk1/pBq2ppp/1b1p4/8/4Q3/1P4Pb/P4P1P/2R3K1 w - - 1 24",
+    "depth": 4,
+    "nodes": 2452200
+  },
+  {
+    "game": 129,
+    "phase": "ending",
+    "ply": 76,
+    "fen": "8/p7/1p6/8/1pQN1P1P/k7/P7/4K3 w - - 1 39",
+    "depth": 5,
+    "nodes": 1035225
+  },
+  {
+    "game": 131,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qk2r/1pp2ppp/4pn2/p7/1bpP4/5NP1/PP1BPPBP/R2QK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1326828
+  },
+  {
+    "game": 134,
+    "phase": "middle",
+    "ply": 39,
+    "fen": "1Rk3rr/p7/2p1qp2/3p2pp/2PP4/2P2PQ1/P4P1P/5R1K b - - 1 20",
+    "depth": 4,
+    "nodes": 35665
+  },
+  {
+    "game": 135,
+    "phase": "ending",
+    "ply": 97,
+    "fen": "8/3RR3/8/7p/5Q2/2k5/3p1PKP/8 b - - 0 49",
+    "depth": 5,
+    "nodes": 1842810
+  },
+  {
+    "game": 137,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqk2r/p3bppp/2p2n2/2pp4/8/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 4 9",
+    "depth": 4,
+    "nodes": 1387254
+  },
+  {
+    "game": 141,
+    "phase": "middle",
+    "ply": 37,
+    "fen": "1rq1k3/3b3Q/p1p1pBp1/1pNpP3/1P1N4/8/P4PPP/R4RK1 b - - 0 19",
+    "depth": 4,
+    "nodes": 238537
+  },
+  {
+    "game": 144,
+    "phase": "ending",
+    "ply": 129,
+    "fen": "8/8/5p2/5Pp1/R7/6rk/3K4/5Q2 b - - 8 65",
+    "depth": 5,
+    "nodes": 124308
+  },
+  {
+    "game": 145,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1b1kb1r/pp3ppp/2n2n2/3p4/8/1NN5/PPP2PPP/R1B1KB1R w KQkq - 2 9",
+    "depth": 4,
+    "nodes": 1474582
+  },
+  {
+    "game": 148,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "6k1/1p2pp1p/2b3p1/p7/8/2b1P2P/1r3PP1/R5K1 w - - 0 24",
+    "depth": 4,
+    "nodes": 426027
+  },
+  {
+    "game": 157,
+    "phase": "ending",
+    "ply": 114,
+    "fen": "Q7/6p1/5k2/8/1P6/1K6/8/1q6 w - - 9 58",
+    "depth": 5,
+    "nodes": 687790
+  },
+  {
+    "game": 159,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qkb1r/pp3ppp/2p1pnb1/6B1/3PP3/2N2N2/PP2BPPP/R2QK2R w KQkq - 2 9",
+    "depth": 4,
+    "nodes": 2501977
+  },
+  {
+    "game": 162,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r3r1k1/pp4pp/6b1/2B1p3/2P3P1/2P5/P2K3P/n7 w - - 1 24",
+    "depth": 4,
+    "nodes": 286749
+  },
+  {
+    "game": 164,
+    "phase": "ending",
+    "ply": 119,
+    "fen": "8/8/8/p2P4/P1B1P3/k7/3K4/Q7 b - - 13 60",
+    "depth": 5,
+    "nodes": 6623
+  },
+  {
+    "game": 165,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1b1kb1r/ppp2ppp/5n2/4p3/2B1P3/8/PPP2PPP/RNB2RK1 w - - 4 9",
+    "depth": 4,
+    "nodes": 785982
+  },
+  {
+    "game": 166,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r3r3/4ppk1/p1qp1np1/1p6/3Q4/P1P2N1P/1P3PP1/3RR1K1 w - - 2 24",
+    "depth": 4,
+    "nodes": 2329630
+  },
+  {
+    "game": 170,
+    "phase": "ending",
+    "ply": 70,
+    "fen": "1r4k1/R3R1p1/5p2/8/7p/K3P3/6r1/8 w - - 0 36",
+    "depth": 5,
+    "nodes": 4673932
+  },
+  {
+    "game": 171,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rnbqk2r/2p2ppp/p3pn2/1P6/2BP4/4PN2/1P1b1PPP/RN1QK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 290243
+  },
+  {
+    "game": 172,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r1b2rk1/pp4pp/4p3/5p2/5P2/8/PBq3KP/7R w - - 0 24",
+    "depth": 4,
+    "nodes": 91772
+  },
+  {
+    "game": 173,
+    "phase": "ending",
+    "ply": 90,
+    "fen": "8/1k6/4R3/1p3r2/1B1K4/2P5/8/8 w - - 25 46",
+    "depth": 5,
+    "nodes": 3035413
+  },
+  {
+    "game": 174,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qk1nr/pp1bb1pp/4pp2/3pP3/2pP1P2/2PBBN2/PP4PP/RN1QK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1399359
+  },
+  {
+    "game": 180,
+    "phase": "middle",
+    "ply": 40,
+    "fen": "1n1q1k2/r4ppp/p7/1p6/4Q3/1BP5/P1P2PPP/4R1K1 w - - 3 21",
+    "depth": 4,
+    "nodes": 1638724
+  },
+  {
+    "game": 194,
+    "phase": "ending",
+    "ply": 77,
+    "fen": "6k1/2K2pp1/5n1p/5P2/8/8/7r/8 b - - 3 39",
+    "depth": 5,
+    "nodes": 554390
+  },
+  {
+    "game": 198,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqk2r/1ppp1ppp/2nn4/p1bNN3/2Bp1B2/8/PPP2PPP/R2QK2R w KQkq - 2 9",
+    "depth": 4,
+    "nodes": 2876550
+  },
+  {
+    "game": 201,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "3r2k1/pp3pp1/4b2p/4N3/2p5/2q5/P4PPP/6K1 w - - 0 24",
+    "depth": 4,
+    "nodes": 544351
+  },
+  {
+    "game": 221,
+    "phase": "ending",
+    "ply": 115,
+    "fen": "8/8/8/8/1R6/6P1/7P/k1Q3K1 b - - 5 58",
+    "depth": 5,
+    "nodes": 2109
+  },
+  {
+    "game": 222,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r2qk2r/ppp2ppp/3pbn2/4n3/3QP3/2N5/PPP1BPPP/R1B2RK1 w kq - 2 9",
+    "depth": 4,
+    "nodes": 3371425
+  },
+  {
+    "game": 225,
+    "phase": "middle",
+    "ply": 45,
+    "fen": "r6r/p2p2pk/1p4Np/5P2/6n1/P4Q2/1PP2nPP/R1B2K2 b - - 2 23",
+    "depth": 4,
+    "nodes": 1081560
+  },
+  {
+    "game": 226,
+    "phase": "ending",
+    "ply": 98,
+    "fen": "8/7p/4r3/5p2/5P2/1kr3K1/p6P/R7 w - - 4 50",
+    "depth": 5,
+    "nodes": 522050
+  },
+  {
+    "game": 232,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qkbnr/p4ppp/1pp1p3/8/8/2NB1b2/PPPP1PPP/R1B1QRK1 w kq - 0 9",
+    "depth": 4,
+    "nodes": 1523082
+  },
+  {
+    "game": 236,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r4rk1/3p4/p1n1p1p1/1p3pN1/4B1p1/2P5/P4P1P/R3R1K1 w - - 0 24",
+    "depth": 4,
+    "nodes": 853980
+  },
+  {
+    "game": 240,
+    "phase": "ending",
+    "ply": 85,
+    "fen": "8/1R6/8/P7/3k2P1/5K2/7P/8 b - - 0 43",
+    "depth": 5,
+    "nodes": 98537
+  },
+  {
+    "game": 241,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r2qkb1r/ppp2ppp/5n2/4p3/3np1b1/1P3NP1/PBPP1PBP/RN1QR1K1 w kq - 0 9",
+    "depth": 4,
+    "nodes": 1830365
+  },
+  {
+    "game": 242,
+    "phase": "middle",
+    "ply": 39,
+    "fen": "4r1k1/pp1b1ppp/1np5/3p4/P2P1qP1/1BP1rP1P/1P1N1Q2/5RK1 b - - 6 20",
+    "depth": 4,
+    "nodes": 1698468
+  },
+  {
+    "game": 247,
+    "phase": "ending",
+    "ply": 116,
+    "fen": "3k4/1P6/1bP5/3KP2P/8/8/8/8 w - - 1 59",
+    "depth": 5,
+    "nodes": 110487
+  },
+  {
+    "game": 248,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rnbq1rk1/pp2bppp/2p3n1/3p4/2B5/1P1P1N1P/P1P2PP1/RNBQ1RK1 w - - 0 9",
+    "depth": 4,
+    "nodes": 1599628
+  },
+  {
+    "game": 251,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "5rk1/p4p1p/1p4p1/2p1Pq2/3r4/5PQ1/PP5P/5RRK w - - 1 24",
+    "depth": 4,
+    "nodes": 1116849
+  },
+  {
+    "game": 259,
+    "phase": "ending",
+    "ply": 85,
+    "fen": "6k1/3K1pp1/1p5p/8/8/5P2/7P/8 b - - 0 43",
+    "depth": 5,
+    "nodes": 58519
+  },
+  {
+    "game": 260,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rnbqk2r/pp3p2/5p1p/2bpp3/2B5/2NP1P2/PPP3PP/R2QK1NR w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1349658
+  },
+  {
+    "game": 264,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r3k2r/5p2/pn3b1p/1p1P1N2/4p1p1/1PN5/P1P2PPP/R3R1K1 w - - 0 24",
+    "depth": 4,
+    "nodes": 847375
+  },
+  {
+    "game": 266,
+    "phase": "ending",
+    "ply": 93,
+    "fen": "8/4n1K1/2k3p1/8/8/5PP1/7P/8 b - - 2 47",
+    "depth": 5,
+    "nodes": 207186
+  },
+  {
+    "game": 267,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rnb1kbnr/pp6/3p1p2/q1p1p2p/4P1p1/2NP1NPP/PPP1BP2/R1BQ1RK1 w kq - 0 9",
+    "depth": 4,
+    "nodes": 1191779
+  },
+  {
+    "game": 270,
+    "phase": "middle",
+    "ply": 43,
+    "fen": "3r2k1/p1Qb2p1/4p1p1/3pP3/8/P3qN2/6PP/5R1K b - - 3 22",
+    "depth": 4,
+    "nodes": 1315685
+  },
+  {
+    "game": 273,
+    "phase": "ending",
+    "ply": 87,
+    "fen": "8/8/2p3P1/p1p4K/8/Pk6/8/8 b - - 0 44",
+    "depth": 5,
+    "nodes": 24223
+  },
+  {
+    "game": 275,
+    "phase": "opening",
+    "ply": 14,
+    "fen": "r1b1k1nr/1pqp1ppp/p1n1p3/8/1bB1P3/2Q2N1P/PPP2PP1/RNB1K2R w KQkq - 3 8",
+    "depth": 4,
+    "nodes": 2639841
+  },
+  {
+    "game": 276,
+    "phase": "middle",
+    "ply": 44,
+    "fen": "2k2r1r/1pp5/1p1p2pn/4p1Rb/4P2p/PB1P3P/1PPK1P2/6R1 w - - 2 23",
+    "depth": 4,
+    "nodes": 664495
+  },
+  {
+    "game": 278,
+    "phase": "ending",
+    "ply": 110,
+    "fen": "8/Q4pk1/6p1/5qP1/P4P2/3K4/8/8 w - - 7 56",
+    "depth": 5,
+    "nodes": 676954
+  },
+  {
+    "game": 280,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqk2r/ppp2pp1/3p1n1p/4p3/1bB1P3/2NP1P2/PPPBQ1PP/R3K2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1762507
+  },
+  {
+    "game": 282,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "7r/5pk1/2b1pbp1/1pp1n3/p2pP3/P2P1PN1/BPP1N1P1/2KR4 w - - 2 24",
+    "depth": 4,
+    "nodes": 637945
+  },
+  {
+    "game": 287,
+    "phase": "ending",
+    "ply": 105,
+    "fen": "8/7p/8/5k1p/4p2K/8/8/2b5 b - - 1 53",
+    "depth": 5,
+    "nodes": 33768
+  },
+  {
+    "game": 288,
+    "phase": "opening",
+    "ply": 14,
+    "fen": "r1bq1knQ/pp1ppp1p/2n3p1/8/4P3/2N5/PPP2PPP/R1B1KB1R w KQ - 1 8",
+    "depth": 4,
+    "nodes": 772921
+  },
+  {
+    "game": 289,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "2r1kb1r/p2q1ppp/2p1p3/8/Q2P1nP1/PPR4P/3N4/3K4 w k - 1 24",
+    "depth": 4,
+    "nodes": 995239
+  },
+  {
+    "game": 295,
+    "phase": "ending",
+    "ply": 93,
+    "fen": "8/4k3/6K1/2B2P2/8/6PP/3n4/8 b - - 2 47",
+    "depth": 5,
+    "nodes": 119028
+  },
+  {
+    "game": 296,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqkb1r/pp1n1pp1/2p2n1p/3p4/3p1P2/3BP2N/PPP3PP/RNBQK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1498345
+  },
+  {
+    "game": 298,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r4rk1/5ppp/1p6/p2p4/Pp6/3P2P1/7P/1N2K2R w K - 0 24",
+    "depth": 4,
+    "nodes": 95558
+  },
+  {
+    "game": 299,
+    "phase": "ending",
+    "ply": 75,
+    "fen": "7r/p7/5R2/1k6/1P6/2P1N3/P1K2P2/8 b - - 2 38",
+    "depth": 5,
+    "nodes": 2706573
+  },
+  {
+    "game": 301,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "2kr1bnr/ppp2ppp/2np1q2/8/3PP3/5BB1/PPP3PP/RN1QK2R w KQ - 3 9",
+    "depth": 4,
+    "nodes": 1146771
+  },
+  {
+    "game": 305,
+    "phase": "middle",
+    "ply": 39,
+    "fen": "r2q1rk1/pp3ppp/3b1n2/2p5/4P3/2P2KPP/PP3Q2/R1BN3R b - - 0 20",
+    "depth": 4,
+    "nodes": 1251350
+  },
+  {
+    "game": 309,
+    "phase": "ending",
+    "ply": 98,
+    "fen": "8/7k/p5bP/1p5K/1P4P1/8/8/8 w - - 3 50",
+    "depth": 5,
+    "nodes": 6919
+  },
+  {
+    "game": 312,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqk2r/pp2bppp/2n1p3/2pp2Pn/8/5N1P/PPPPPP2/RNBQKBR1 w Qkq - 1 9",
+    "depth": 4,
+    "nodes": 728401
+  },
+  {
+    "game": 314,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "1r2k3/p1p2p2/2p2n2/8/3Pp3/1PK1P3/P1P2q2/R1B5 w - - 4 24",
+    "depth": 4,
+    "nodes": 130333
+  },
+  {
+    "game": 325,
+    "phase": "ending",
+    "ply": 121,
+    "fen": "6Q1/1p6/4K3/3P4/3P4/q7/1k6/7Q b - - 17 61",
+    "depth": 5,
+    "nodes": 11040099
+  },
+  {
+    "game": 327,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "rn1qk1nr/pb3ppp/1pp5/1B1p4/8/2PP1P2/P1P3PP/R1BQK1NR w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 584649
+  },
+  {
+    "game": 328,
+    "phase": "middle",
+    "ply": 46,
+    "fen": "r3r1k1/2p2p1p/1p4p1/pP1pP3/P2P1qP1/5P2/4bQ1P/2RR2K1 w - - 0 24",
+    "depth": 4,
+    "nodes": 1022064
+  },
+  {
+    "game": 334,
+    "phase": "ending",
+    "ply": 102,
+    "fen": "5k2/5p2/5Qp1/6Pp/7P/5K2/7r/8 w - - 11 52",
+    "depth": 5,
+    "nodes": 1482073
+  },
+  {
+    "game": 335,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bqk1nr/1p2bpp1/p2p3p/2p1n3/4P3/2NP1NP1/PPP3BP/R1BQK2R w KQkq - 0 9",
+    "depth": 4,
+    "nodes": 1630961
+  },
+  {
+    "game": 337,
+    "phase": "middle",
+    "ply": 39,
+    "fen": "r1bn2k1/p4p1p/1p4pB/q1n5/4Q3/2P2N2/P3BPPP/R5K1 b - - 1 20",
+    "depth": 4,
+    "nodes": 2615923
+  },
+  {
+    "game": 346,
+    "phase": "ending",
+    "ply": 102,
+    "fen": "8/6p1/5p1p/4p3/8/1bK2k2/7P/8 w - - 0 52",
+    "depth": 5,
+    "nodes": 111166
+  },
+  {
+    "game": 348,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bq1rk1/pp2bppp/2n1pn2/2p5/3p4/2Q1P3/PPPP1PPP/RNB1KBNR w KQ - 0 9",
+    "depth": 4,
+    "nodes": 1308869
+  },
+  {
+    "game": 350,
+    "phase": "middle",
+    "ply": 38,
+    "fen": "r4rk1/2p2ppp/p1b1p3/6q1/4N3/1P2P1P1/P1n2P1P/R1B2R1K w - - 0 20",
+    "depth": 4,
+    "nodes": 696779
+  },
+  {
+    "game": 354,
+    "phase": "ending",
+    "ply": 82,
+    "fen": "8/5pkp/8/6Pp/1p1K4/2P5/1q6/8 w - - 0 42",
+    "depth": 5,
+    "nodes": 262115
+  },
+  {
+    "game": 355,
+    "phase": "opening",
+    "ply": 16,
+    "fen": "r1bq1rk1/pp2bppp/2n2n2/1BP1p1B1/1P1pP3/3Q3P/P1P2PP1/RN2K1NR w KQ - 3 9",
+    "depth": 4,
+    "nodes": 1935594
+  }
+]
