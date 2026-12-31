@@ -55,7 +55,9 @@ priv fn prepare_replies(p: Board) -> ReplyPlan {
     if p.rights == 0 && p.diagonal != 0 && p.knights == 0 && (sliders_mask & p.us).clear_lowest() == 0 && (sliders_mask & p.enemy).clear_lowest() == 0 {
         return ReplyPlan { sparse: true, duel: true }
     }
-    if p.rights == 0 && p.diagonal == 0 && (p.us & p.orthogonal).popcount() <= 2 && (p.enemy & p.orthogonal).popcount() <= 2 {
+    // With knights and several rooks the general plan amortizes
+    // the cost of recomputing attacks across more destinations.
+    if p.rights == 0 && p.diagonal == 0 && (p.knights == 0 || p.orthogonal.popcount() <= 2) && (p.us & p.orthogonal).popcount() <= 2 && (p.enemy & p.orthogonal).popcount() <= 2 {
         let single = p.knights == 0 && (p.us & p.orthogonal).clear_lowest() == 0 && (p.enemy & p.orthogonal).clear_lowest() == 0
         return ReplyPlan { sparse: true, single }
     }

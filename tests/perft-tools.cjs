@@ -18,11 +18,11 @@ const deepSuite = [
   [5,4865609],[4,4085603],[6,11030083],[5,15833292],[4,2103487],[4,3894594],[5,20097699]
 ].map(([depth,nodes],id) => ({id,depth,nodes}));
 
-function buildWasm() {
+function buildWasm(opt="2") {
   const linker = process.env.BLOOD_WASM_LD || execFileSync("clang",["-print-prog-name=wasm-ld"],{encoding:"utf8"}).trim();
   const file = path.join(target,"perft.wasm");
   execFileSync("blood",["build","browser_perft.count","-o",file,"--emit","cdylib",
-    "--target","wasm32-unknown-unknown","--opt","z","--lto","full"],
+    "--target","wasm32-unknown-unknown","--opt",opt,"--lto","full"],
     {cwd,env:{...process.env,BLOOD_WASM_LD:linker}});
   return readFileSync(file);
 }

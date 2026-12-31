@@ -1,0 +1,24 @@
+namespace chess
+
+test "pawn races handle checks, double pushes, en passant and promotion" {
+    // Independent depth-five counts from Stockfish 19.
+    assert parse("8/8/8/pp6/8/Pk6/1P6/2K5 b - - 1 59")?.perft(5) == 4789
+    assert parse("k7/8/PPK5/8/8/8/8/8 b - - 0 53")?.perft(5) == 189
+    assert parse("8/8/8/3k4/1p6/8/2P5/6K1 w - - 0 1")?.perft(5) == 28463
+    assert parse("8/8/8/3pP3/4K3/8/8/6k1 w - d6 0 2")?.perft(5) == 12064
+    assert parse("8/P6k/5K2/8/8/8/6p1/8 w - - 0 1")?.perft(5) == 125218
+    assert parse("8/3k4/8/8/8/8/4P3/4K3 b - - 2 41")?.perft(5) == 16378
+    assert parse("8/8/2k5/2p1p3/3K4/8/8/8 w - - 0 5")?.perft(5) == 15462
+}
+
+test "FEN placement enforces eight ranks with eight files and known pieces" {
+    for s in [
+        "7k/8/8/8/8/8/K7 w - - 0 1",
+        "7k/8/8/8/8/8/8/8/K7 w - - 0 1",
+        "7k/8/8/8/8/8/8/K8 w - - 0 1",
+        "7k/8/8/8/8/8/8/K6 w - - 0 1",
+        "7k/8/8/8/8/8/8/K34 w - - 0 1",
+        "7k/8/8/8/8/8/8/Kx6 w - - 0 1",
+        "7k/8/8/8/8/8/8/K♙6 w - - 0 1",
+    ] { assert (try parse(s)).is_err() }
+}

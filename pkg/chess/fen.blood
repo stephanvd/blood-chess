@@ -10,6 +10,13 @@ priv fn counter(s: str) -> u64 fails { Error } {
     n
 }
 
+priv fn fen_piece(c: u8) -> bool {
+    match c {
+        'P' | 'N' | 'B' | 'R' | 'Q' | 'K' | 'p' | 'n' | 'b' | 'r' | 'q' | 'k' => true,
+        _ => false,
+    }
+}
+
 pub fn parse(fen: str) -> Position fails { Error } {
     let fields = (if fen == "startpos" { START } else { fen.trim() }).split(" ")
     if fields.len() != 6 { fail .Invalid("Expected six FEN fields") }
@@ -20,40 +27,47 @@ pub fn parse(fen: str) -> Position fails { Error } {
     p.half = counter(fields[4])?
     p.full = counter(fields[5])?
     if p.full == 0 { fail .Invalid("Move numbers start at 1") }
-    let rows = fields[0].split("/")
-    if rows.len() != 8 { fail .Invalid("Expected eight ranks") }
+    // Scan the placement once, without allocating a string per rank or piece.
     let counts: [u64;4] = [0;4]
-    for row in 0..8 {
-        let col: u64 = 0
-        let gap = false
-        for c in std.bytes.of_str(rows[row]) {
-            if c >= '1' && c <= '8' && !gap {
-                col += c.to_u64() - '0'
-                gap = true
-                continue
-            }
-            if col >= 8 || c >= 128 || !"PNBRQKpnbrqk".contains(letter(c)) {
-                fail .Invalid("Invalid piece or rank")
-            }
+    let row: u64 = 0
+    let col: u64 = 0
+    let gap = false
+    for c in std.bytes.of_str(fields[0]) {
+        if c == '/' {
+            if col != 8 { fail .Invalid("Expected eight files per rank") }
+            if row == 7 { fail .Invalid("Expected eight ranks") }
+            row += 1
+            col = 0
             gap = false
-            let s = square((7-row)*8+col)
-            let side: u64 = if std.text.is_ascii_upper(c) { 0 } else { 1 }
-            counts[side] += 1
-            if c == 'K' {
-                if p.wk != 0 { fail .Invalid("Extra white king") }
-            }
-            if c == 'k' {
-                if p.bk != 0 { fail .Invalid("Extra black king") }
-            }
-            if c == 'p' || c == 'P' {
-                if row == 0 || row == 7 { fail .Invalid("Pawn on back rank") }
-                counts[side+2] += 1
-            }
-            p.place(s,c)
-            col += 1
+            continue
         }
-        if col != 8 { fail .Invalid("Expected eight files per rank") }
+        if c >= '1' && c <= '8' && !gap {
+            col += c.to_u64() - '0'
+            gap = true
+            continue
+        }
+        if col >= 8 || !fen_piece(c) {
+            fail .Invalid("Invalid piece or rank")
+        }
+        gap = false
+        let s = square((7-row)*8+col)
+        let side: u64 = if std.text.is_ascii_upper(c) { 0 } else { 1 }
+        counts[side] += 1
+        if c == 'K' {
+            if p.wk != 0 { fail .Invalid("Extra white king") }
+        }
+        if c == 'k' {
+            if p.bk != 0 { fail .Invalid("Extra black king") }
+        }
+        if c == 'p' || c == 'P' {
+            if row == 0 || row == 7 { fail .Invalid("Pawn on back rank") }
+            counts[side+2] += 1
+        }
+        p.place(s,c)
+        col += 1
     }
+    if row != 7 { fail .Invalid("Expected eight ranks") }
+    if col != 8 { fail .Invalid("Expected eight files per rank") }
     if counts[0] > 16 || counts[1] > 16 || counts[2] > 8 || counts[3] > 8 { fail .Invalid("Too many pieces") }
     if p.wk == 0 || p.bk == 0 { fail .Invalid("Both kings are required") }
     if p.attacked(if p.white { p.bk } else { p.wk },p.white) { fail .Invalid("Side that just moved is in check") }

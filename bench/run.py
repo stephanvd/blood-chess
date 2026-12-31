@@ -12,9 +12,10 @@ if len(os.sched_getaffinity(0)) != 1:
 mode = sys.argv[1]
 cases = json.loads(Path('bench/original.json').read_text())
 cases += json.loads(Path('bench/holdout.json').read_text())
+cases += json.loads(Path('bench/fresh.json').read_text())
 programs = {'Blood': 'perft-native'}
 if mode in ('fresh','field'):
-    fresh = json.loads(Path('bench/fresh.json').read_text())
+    fresh = json.loads(Path('bench/march.json').read_text())
     cases = fresh if mode == 'fresh' else cases + fresh
 if mode in ('match','fresh','field','endings'):
     programs.update({'chessbit fast':'chessbit-fast','chessbit':'chessbit-timed'})
@@ -22,7 +23,7 @@ if mode in ('match','fresh','field','endings'):
     if mode == 'endings':
         # Follow-up control after seeing the holdout. Keep the same boards.
         import re
-        cases = [dict(c,depth=4) for c in cases if c.get('phase') == 'ending']
+        cases = [dict(c,depth=4) for c in cases[:137] if c.get('phase') == 'ending']
         queries = ''.join(f"position fen {r['fen']}\ngo perft 4\n" for r in cases)
         output = sp.check_output(['target/stockfish'],input=queries+'quit\n',text=True)
         for c,n in zip(cases,re.findall(r'Nodes searched: (\d+)',output),strict=True):

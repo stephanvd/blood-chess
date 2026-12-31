@@ -1,0 +1,95 @@
+namespace chess
+
+// With only kings and pawns, no move can expose a sliding attack.
+// Keep only the two pawn sets and kings until a promotion changes that.
+// Called for at most five plies, so even 218^5 fits in a u64.
+@overflow(wrap)
+priv fn race(us: u64, them: u64, k: u64, other: u64, ep: u64, white: bool, depth: u64) -> u64 {
+    let king = 1u64 << k
+    let enemy = 1u64 << other
+    let occupied = us | them | king | enemy
+    let attacked_squares = advance(sideways(them),!white) | KINGS[other]
+    let kings = KINGS[k] & (BOARD ^ (us | attacked_squares))
+    let check = advance(sideways(king),white) & them
+    let allowed = if check == 0 { BOARD } else if check.clear_lowest() == 0 { check } else { 0 }
+    let origins = advance(sideways(ep),!white) & us
+    let taken = advance(ep,!white)
+    if depth == 1 {
+        return kings.popcount() + pawn_total(us,us,them,occupied,allowed,white) +
+            (if taken & allowed != 0 { origins.popcount() } else { 0 })
+    }
+    let n: u64 = 0
+    if depth == 2 {
+        // After a quiet king move, only the opposition and blocked
+        // pawn pushes vary. A capture can remove a whole pawn's moves.
+        let quiet = kings & (BOARD ^ them)
+        kings = kings ^ quiet
+        let escapes = KINGS[other] & (BOARD ^ (them | advance(sideways(us),white)))
+        n += quiet_pawn_replies(them,us,us | them | enemy,quiet,!white)
+        while quiet != 0 {
+            n += (escapes & (BOARD ^ KINGS[quiet.trailing_zeros()])).popcount()
+            quiet = quiet.clear_lowest()
+        }
+        while kings != 0 {
+            let to = kings & kings.wrapping_neg()
+            let left = them ^ to
+            n += (KINGS[other] & (BOARD ^ (left | KINGS[kings.trailing_zeros()] | advance(sideways(us),white)))).popcount()
+            n += pawn_total(left,left,us,us | them | enemy,BOARD,!white)
+            kings = kings.clear_lowest()
+        }
+    }
+    while kings != 0 {
+        let to = kings & kings.wrapping_neg()
+        n += race(them & (BOARD ^ to),us,other,kings.trailing_zeros(),0,!white,depth-1)
+        kings = kings.clear_lowest()
+    }
+    if us == 0 { return n }
+    if taken & allowed != 0 {
+        while origins != 0 {
+            let from = origins & origins.wrapping_neg()
+            n += race(them ^ taken,us ^ from ^ ep,other,k,0,!white,depth-1)
+            origins = origins.clear_lowest()
+        }
+    }
+    let single = advance(us,white) & (BOARD ^ occupied)
+    let third = if white { 0xff0000u64 } else { 0xff0000000000u64 }
+    let double = advance(single & third,white) & (BOARD ^ occupied) & allowed
+    while double != 0 {
+        let to = double & double.wrapping_neg()
+        let passed = advance(to,!white)
+        n += race(them,us ^ advance(passed,!white) ^ to,other,k,passed,!white,depth-1)
+        double = double.clear_lowest()
+    }
+    let pawns = us
+    while pawns != 0 {
+        let from = pawns & pawns.wrapping_neg()
+        let up = advance(from,white)
+        let moves = ((up & single) | (sideways(up) & them)) & allowed
+        while moves != 0 {
+            let to = moves & moves.wrapping_neg()
+            let left = them & (BOARD ^ to)
+            let ours = us ^ from ^ to
+            if to & BACK_RANKS == 0 {
+                if depth == 2 {
+                    let danger = KINGS[k] | advance(sideways(ours),white)
+                    let legal = if danger & enemy != 0 { to } else { BOARD }
+                    n += (KINGS[other] & (BOARD ^ (danger | left))).popcount()
+                    n += pawn_total(left,left,ours,ours | left | king | enemy,legal,!white)
+                } else { n += race(left,ours,other,k,0,!white,depth-1) }
+            } else {
+                let p = Board { us: left | enemy, enemy: ours | king, king: other, other: k,
+                    pawns: left | (us ^ from), knights: 0, orthogonal: 0, diagonal: 0,
+                    white: !white, ep: 0, rights: 0 }
+                for role in PROMOTIONS {
+                    p.knights = if role == 'n' { to } else { 0 }
+                    p.orthogonal = if role == 'r' || role == 'q' { to } else { 0 }
+                    p.diagonal = if role == 'b' || role == 'q' { to } else { 0 }
+                    n += traverse(p,depth-1)
+                }
+            }
+            moves = moves.clear_lowest()
+        }
+        pawns = pawns.clear_lowest()
+    }
+    n
+}

@@ -22,6 +22,9 @@ priv fn ordinary_step(p: Board, a: u64, b: u64, promotion: u8) -> bool {
 }
 
 priv fn routes(p: Board) -> u64 {
+    if (p.knights | p.diagonal | p.orthogonal) == 0 {
+        return race(p.us & p.pawns,p.enemy & p.pawns,p.king,p.other,p.ep,p.white,5)
+    }
     let first = Vec.with_capacity<Move>(48)
     let _ = generate(p,mut first,.List,ReplyPlan {})
     if first.len() > 64 || first.len() < 3 { return traverse(p,5) }
