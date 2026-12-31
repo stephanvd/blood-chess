@@ -1,0 +1,92 @@
+namespace chess
+
+// Blocked endings from the public CHA-Solver positions suite.
+test "pieces trapped by a pawn wall cannot deliver mate across it" {
+    let sealed = parse("2b1k3/8/8/1p1p1p1p/1P1P1P1P/8/8/2B1K3 w - - 0 1")?
+    assert sealed.status(1) == "Draw · dead position"
+    assert !sealed.legal().is_empty()
+    let open = parse("2b1k3/8/8/1p1p1p2/1P1P1P2/8/8/2B1K3 w - - 0 1")?
+    assert open.status(1) == "White to move"
+    let breakthrough = parse("2b1k3/8/8/1p1p1p1p/1P1P1P1P/8/8/1B2K3 w - - 0 1")?
+    assert breakthrough.status(1) == "White to move"
+}
+
+test "both white moves force a draw in a closed branching ending" {
+    let p = parse("Bb1k1b2/bKp1p1p1/1pP1P1P1/1P6/p5P1/P7/8/8 w - - 0 1")?
+    assert p.legal().len() == 2
+    assert p.status(1) == "Draw · dead position"
+}
+
+test "mate search distinguishes a proof from a budget cutoff" {
+    let sealed = parse("Bb1k1b2/bKp1p1p1/1pP1P1P1/1P6/p5P1/P7/8/8 w - - 0 1")?
+    assert sealed.mate_reachability(.Some(1)) == .Unknown
+    assert sealed.mate_reachability(.None) == .Dead
+    let mate = parse("7k/6Q1/5K2/8/8/8/8/8 b - - 150 80")?
+    assert mate.mate_reachability(.None) == .Possible
+    let live = parse("7k/8/8/8/8/8/2N1N3/4K3 w - - 0 1")?
+    assert live.status(1) == "White to move"
+    assert live.mate_reachability(.Some(16)) == .Unknown
+    let stale = parse("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")?
+    assert stale.mate_reachability(.None) == .Dead
+}
+
+test "pawns behind an unbreakable wall cannot help either side mate" {
+    let sealed = parse("3k4/p1p1p1p1/P1P1P1P1/8/8/8/P1P1P1P1/3K1B2 w - - 0 1")?
+    assert sealed.status(1) == "Draw · dead position"
+    let extra = parse("3k4/p1p1p1p1/P1P1P1P1/8/8/8/1P6/3K1B2 w - - 0 1")?
+    assert extra.status(1) == "White to move"
+}
+
+test "all choices lead to stalemate or no mating material" {
+    let p = parse("8/8/8/8/1N6/2N5/2K5/kN1N4 w - - 0 1")?
+    assert p.status(1) == "Draw · dead position"
+}
+
+test "immobile back ranks and their blocking pawns cannot check the distant king" {
+    let sealed = parse("4K3/8/8/8/8/p1p2p1p/P1pppp1P/bnrqkrnb b - - 0 1")?
+    assert sealed.status(1) == "Draw · dead position"
+    let escape = parse("4K3/8/8/8/8/p1p2p1p/P1pp1p1P/bnrqkrnb b - - 0 1")?
+    assert escape.status(1) == "Black to move"
+}
+
+test "intended claims use the selected line and legal moves only" {
+    let g = import_pgn("1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 (4.d4) *")?
+    g.cursor = 7
+    assert g.adjudicate().claim.contains("Ng8")
+    g.cursor = 8
+    assert g.adjudicate().claim == ""
+    let forced = Line { initialFen: "7k/8/6K1/8/8/8/8/7R b - - 99 51", moves: [] }
+    assert forced.replay()?.claim.contains("Kg8")
+    let capture = Line { initialFen: "7k/6R1/8/8/8/8/8/RK6 b - - 99 51", moves: [] }
+    assert capture.replay()?.legal == ["h8g7"]
+    assert capture.replay()?.claim == ""
+}
+
+test "one bishop cannot occupy every escape square behind a pawn wall" {
+    let p = parse("k1b5/8/8/BpBpBpBp/bPbPbPbP/8/8/K1B5 w - - 0 1")?
+    assert p.status(1) == "Draw · dead position"
+}
+
+test "a king incursion that stalemates cannot unlock the pawns" {
+    let p = parse("8/8/7p/5p1P/5p1K/4bPp1/5bPb/4bkb1 b - - 0 1")?
+    assert p.status(1) == "Draw · dead position"
+}
+
+test "opposed pawn chains can advance without opening a path to mate" {
+    let p = parse("1k6/p1p1p1p1/P1P1P1P1/p1p1p1p1/8/8/P1P1P1P1/4K3 w - - 0 1")?
+    assert p.status(1) == "Draw · dead position"
+    let live = parse("1k6/p1p1p1p1/P1P1P1P1/p1p1p1p1/8/8/P1P1P3/4K3 w - - 0 1")?
+    assert live.status(1) == "White to move"
+}
+
+test "a captured rook cannot use the route that its capture opens" {
+    let p = parse("B2b4/8/8/4k3/1p1p1p1p/1PpP1P1P/K1P4b/RB6 b - - 0 1")?
+    assert p.status(1) == "Draw · dead position"
+}
+
+test "crowded bishops maintain a guard even as individual defenders move" {
+    let full = parse("B1B1B1B1/pBpBpBp1/P1P1P1P1/4b3/5b2/8/8/k1K5 w - - 0 1")?
+    assert full.status(1) == "Draw · dead position"
+    let gap = parse("2B1B1B1/pBpBpBp1/P1P1P1P1/4b3/5b2/8/8/k1K5 w - - 0 1")?
+    assert gap.status(1) == "Check"
+}

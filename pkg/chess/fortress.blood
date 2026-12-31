@@ -1,0 +1,60 @@
+namespace chess
+
+// Overestimate the space available while all pawns stay in place.
+// Include a capturable enemy pawn square in the result to detect a breach.
+priv fn roam(r: Region, other: Region, white: bool, protected: u64) -> Region {
+    let safe = BOARD ^ (sideways(advance(other.pawn,!white)) | r.pawn | protected)
+    let out = r
+    out.fixed = r.pawn
+    loop {
+        let k = out.king | (adjacent(out.king) & safe)
+        let b = out.bishop | (diagonal(out.bishop) & (BOARD ^ r.pawn))
+        if k == out.king && b == out.bishop { return out }
+        out.king = k
+        out.bishop = b
+    }
+}
+
+// A diagonal must have a defender if too few squares remain elsewhere
+// for all the bishops. Stop a ray at any potential intervening piece.
+priv fn guarded_pawns(r: Region, other: Region, count: u64) -> u64 {
+    let blocked = r.pawn | other.pawn | r.king | other.bishop
+    let guards: u64 = 0
+    let pawns = r.pawn
+    while pawns != 0 {
+        let i = pawns.trailing_zeros()
+        pawns = pawns & (pawns-1)
+        let rays: u64 = 0
+        for j in 4..8 {
+            let s = step(square(i),RAYS[j])
+            while inside(s) {
+                let b = 1u64 << index(s)
+                if blocked & b != 0 { break }
+                rays = rays | b
+                s = step(s,RAYS[j])
+            }
+        }
+        if (r.bishop & (BOARD ^ rays)).popcount() < count { guards = guards | (1u64 << i) }
+    }
+    guards
+}
+
+// Prove that no first pawn move, pawn capture or loss of a guarding bishop is possible.
+// Only then can we rely on the pawn layout and bishop counts indefinitely.
+priv fn fortress(w: Region, b: Region) -> bool {
+    if advance(w.pawn,true) != b.pawn { return false }
+    let wa = sideways(advance(w.pawn,true))
+    let ba = sideways(advance(b.pawn,false))
+    let white = roam(w,b,true,0)
+    let black = roam(b,w,false,0)
+    if (white.bishop & (b.pawn | black.bishop | ba)) != 0 ||
+        (black.bishop & (w.pawn | wa)) != 0 || wa & b.pawn != 0 { return false }
+    let wg = guarded_pawns(white,black,w.bishop.popcount())
+    let bg = guarded_pawns(black,white,b.bishop.popcount())
+    white = roam(w,b,true,bg)
+    black = roam(b,w,false,wg)
+    if white.king & b.pawn != 0 || black.king & w.pawn != 0 { return false }
+    if wg != 0 && black.king & white.bishop != 0 { return false }
+    if bg != 0 && white.king & black.bishop != 0 { return false }
+    !can_trap(white,black,true,b.bishop) && !can_trap(black,white,false,w.bishop)
+}

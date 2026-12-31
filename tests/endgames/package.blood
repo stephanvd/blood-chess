@@ -1,0 +1,5 @@
+Package {
+    name: "endgames"
+    caps: [.Stdio, .Env]
+    deps: [Dep { name: "chess" }]
+}

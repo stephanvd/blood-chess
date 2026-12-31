@@ -1,0 +1,16 @@
+namespace browser_perft
+
+priv fn verify_notation(p: chess.Position) needs { std.sys.Stdio } fails { std.Malformed } {
+    let moves = p.legal()
+    if p.legal_count() != moves.len() {
+        std.sys.Stdio.eprintln("Move count mismatch at ${p.fen()}")
+        fail std.Malformed { at: 0 }
+    }
+    for m in moves {
+        let san = p.san(m)
+        let uci = m.uci()
+        if (try p.find(uci)) is .Ok(a) && a == m && (try p.read_san(san)) is .Ok(b) && b == m { continue }
+        std.sys.Stdio.eprintln("Notation mismatch for $uci ($san) at ${p.fen()}")
+        fail std.Malformed { at: 1 }
+    }
+}

@@ -1,0 +1,122 @@
+namespace endgames
+
+// Encode both kings, side to move and one optional white piece. The last
+// two slots are rooks with castling rights. A lone pawn cannot be taken e.p.
+priv const SIZE: u64 = 323 * 8192
+priv const PIECES: [u8;5] = ['Q','R','B','N','P']
+
+priv fn setup(id: u64) -> Option<chess.Position> {
+    let wk = chess.square(id%64)
+    let bk = chess.square(id/64%64)
+    if wk == bk { return .None }
+    let p = chess.Position { white: id/4096%2 == 0 }
+    p.place(wk,'K')
+    p.place(bk,'k')
+    let slot = id/8192
+    if slot != 0 {
+        let a = if slot == 321 { 28u64 } else if slot == 322 { 21u64 } else { chess.square((slot-1)%64) }
+        if p.piece(a) != 0 { return .None }
+        if slot > 320 {
+            if wk != 25 { return .None }
+            p.rights = (slot-320).to_u8()
+            p.place(a,'R')
+        } else {
+            let piece = PIECES[(slot-1)/64]
+            if piece == 'P' && (a < 31 || a > 88) { return .None }
+            p.place(a,piece)
+        }
+    }
+    if p.attacked(if p.white { bk } else { wk },p.white) { return .None }
+    .Some(move p)
+}
+
+priv fn encode(p: chess.Position) -> u64 {
+    let id = chess.index(p.wk) + 64*chess.index(p.bk) + (if p.white { 0u64 } else { 4096u64 })
+    if p.rights != 0 { return id + 8192*(320+p.rights.to_u64()) }
+    for i in 0..64 {
+        let c = p.piece(chess.square(i))
+        if c == 0 || c == 'K' || c == 'k' { continue }
+        for j in 0..5 { if PIECES[j] == c { return id + 8192*(1+j*64+i) } }
+    }
+    id
+}
+
+// Least fixed point of mate reachability. Neither player resists mate.
+// 0 = unreached, 1 = can reach mate, 2 = invalid placement.
+priv fn solve() -> Vec<u8> {
+    let states = Vec.filled(SIZE,0u8)
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..SIZE {
+            if states[id] != 0 { continue }
+            let .Some(p) = setup(id) else { states[id] = 2; continue }
+            let moves = p.legal()
+            let live = moves.is_empty() && p.check()
+            for m in moves {
+                let next = encode(p.after(m))
+                if states[next] == 1 { live = true; break }
+            }
+            if live { states[id] = 1; changed = true }
+        }
+    }
+    states
+}
+
+priv fn mirror(p: chess.Position) -> chess.Position {
+    let q = chess.Position { rights: p.rights*4, white: !p.white }
+    for i in 0..64 {
+        let a = chess.square(i)
+        let c = p.piece(a)
+        if c != 0 { q.place(chess.square(i^56),if c == 'k' { 'K' } else { std.text.ascii_lower(c) }) }
+    }
+    q
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if !args.is_empty() {
+            if args.len() > 2 { return 2 }
+            let p = chess.parse(args[0]) catch { chess.Error.Invalid(reason) => {
+                std.sys.Stdio.eprintln(reason)
+                return 2
+            } }
+            let limit: Option<u64> = .Some(50000)
+            if args.len() == 2 {
+                if args[1] == "full" { limit = .None }
+                else {
+                    let n = std.num.parse_u64(args[1]) ?? 0
+                    if n == 0 { return 2 }
+                    limit = .Some(n)
+                }
+            }
+            match p.mate_reachability(limit) {
+                .Dead => std.sys.Stdio.eprintln("No legal path to checkmate"),
+                .Possible => std.sys.Stdio.eprintln("Checkmate is possible"),
+                .Unknown => { std.sys.Stdio.eprintln("Undetermined within position limit"); return 3 },
+            }
+            return 0
+        }
+        let states = solve()
+        let count: u64 = 0
+        let errors: u64 = 0
+        for id in 0..SIZE {
+            if states[id] == 2 { continue }
+            let .Some(p) = setup(id) else { return 2 }
+            for side in 0..2 {
+                if side == 1 && id < 8192 { continue }
+                let q = if side == 0 { p.clone() } else { mirror(p) }
+                let status = q.status(1)
+                let drawn = status == "Draw · dead position" || status == "Stalemate"
+                if drawn != (states[id] == 0) {
+                    if errors < 8 { std.sys.Stdio.eprintln("Mismatch ${q.fen()} reported $status, reference ${states[id]}") }
+                    errors += 1
+                }
+                count += 1
+            }
+        }
+        std.sys.Stdio.eprintln("$count positions checked, $errors mismatches")
+        if errors == 0 { 0 } else { 1 }
+    }
+}

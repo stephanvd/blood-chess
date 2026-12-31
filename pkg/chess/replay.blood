@@ -1,0 +1,38 @@
+namespace chess
+
+@derive(std.Json)
+pub struct Line {
+    pub initialFen: str
+    pub moves: Vec<str>
+}
+
+@derive(std.Json)
+pub struct Verdict {
+    pub fen: str
+    pub legal: Vec<str>
+    pub status: str
+    pub claim: str
+}
+
+pub fn Line.replay(line: Line) -> Verdict fails { Error } {
+    if line.moves.len() > MAX_MOVES { fail .Invalid("Line too long") }
+    let p = parse(line.initialFen)?
+    let history: Vec<Position> = []
+    for uci in line.moves {
+        let transition = validate_uci(p,uci)?
+        if transition.next.half == 0 { history.clear() }
+        else { history.push(move p) }
+        p = transition.next
+    }
+    let decision = p.adjudicate(history)
+    let legal: Vec<str> = []
+    for m in p.legal() { legal.push(m.uci()) }
+    Verdict { fen: p.fen(), legal, status: decision.status, claim: decision.claim }
+}
+
+test "active line carries repetition without trusting the final board" {
+    let line = Line { initialFen: "startpos", moves: ["g1f3","g8f6","f3g1","f6g8","g1f3","g8f6","f3g1","f6g8"] }
+    assert line.replay()?.status.contains("repetition")
+    line.moves.push("e2e5")
+    assert (try line.replay()).is_err()
+}

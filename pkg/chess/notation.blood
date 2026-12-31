@@ -1,0 +1,271 @@
+namespace chess
+
+// Decode directly into mailbox coordinates. Zero is outside the board.
+priv fn uci_square(uci: str, offset: u64) -> u64 {
+    let file = uci.byte(offset)
+    let rank = uci.byte(offset+1)
+    if file < 'a' || file > 'h' || rank < '1' || rank > '8' { return 0 }
+    21 + (rank.to_u64()-'1')*10 + (file.to_u64()-'a')
+}
+
+// Look backwards from the named square. SAN needs all legal origins of
+// the same role for disambiguation. Coordinate notation gives us one. Use the same
+// king-safety and promotion checks as the full move generator.
+priv fn candidates(p: Position, dst: u64, role: u8, src: u64) -> Vec<Move> {
+    let moves = Vec.with_capacity<Move>(2)
+    if dst == 0 || own(p.cells[dst],p.white) { return moves }
+    let piece = colored(role,p.white)
+    if role == 'p' {
+        let back = -forward(p.white)
+        let a = step(dst,back)
+        if p.cells[dst] != 0 || dst == p.ep {
+            for b in [a-1,a+1] {
+                if p.cells[b] == piece && (src == 0 || src == b) { offer(p,mut moves,b,dst) }
+            }
+        } else {
+            if p.cells[a] == 0 && dst/10 == (if p.white { 5 } else { 6 }) { a = step(a,back) }
+            if p.cells[a] == piece && (src == 0 || src == a) { offer(p,mut moves,a,dst) }
+        }
+        return moves
+    }
+    if role == 'k' && p.rights != 0 {
+        let k = if p.white { p.wk } else { p.bk }
+        if k+2 == dst || dst+2 == k {
+            if !p.check() { castles(p,mut moves,k) }
+            return moves
+        }
+    }
+    for i in 0..8 {
+        if (role == 'r' && i >= 4) || (role == 'b' && i < 4) { continue }
+        let d = if role == 'n' { JUMPS[i] } else { RAYS[i] }
+        let a = step(dst,d)
+        if role != 'n' && role != 'k' {
+            while inside(a) && p.cells[a] == 0 { a = step(a,d) }
+        }
+        if p.cells[a] == piece && (src == 0 || src == a) { offer(p,mut moves,a,dst) }
+    }
+    moves
+}
+
+// Both squares are known for a UCI move. Check the one requested ray
+// directly, then verify king safety on the resulting position.
+priv fn reaches(p: Position, a: u64, b: u64, role: u8) -> bool {
+    let x = (b%10).to_i64() - (a%10).to_i64()
+    let y = (b/10).to_i64() - (a/10).to_i64()
+    let dx = if x < 0 { -x } else { x }
+    let dy = if y < 0 { -y } else { y }
+    if role == 'n' { return dx * dy == 2 }
+    if role == 'k' { return dx <= 1 && dy <= 1 }
+    if role == 'p' {
+        let d = forward(p.white)
+        let next = step(a,d)
+        if dx == 1 { return y == d/10 && (p.cells[b] != 0 || p.ep == b) }
+        if dx != 0 || p.cells[b] != 0 || p.cells[next] != 0 { return false }
+        return next == b || (a/10 == (if p.white { 3 } else { 8 }) && step(next,d) == b)
+    }
+    if dx == dy {
+        if role == 'r' { return false }
+    } else if role == 'b' || (dx != 0 && dy != 0) { return false }
+    let distance = if dx > dy { dx } else { dy }
+    let d = (b.to_i64() - a.to_i64()) / distance
+    let s = step(a,d)
+    while s != b {
+        if p.cells[s] != 0 { return false }
+        s = step(s,d)
+    }
+    true
+}
+
+priv struct Transition {
+    played: Move
+    next: Position
+}
+
+priv fn validate_uci(p: Position, uci: str) -> Transition fails { Error } {
+    if uci.len() != 4 && uci.len() != 5 { fail .Invalid("Invalid UCI move length") }
+    let src = uci_square(uci,0)
+    let dst = uci_square(uci,2)
+    if src == 0 || dst == 0 || !own(p.cells[src],p.white) || own(p.cells[dst],p.white) { fail .Invalid("Illegal move $uci") }
+    let role = std.text.ascii_lower(p.cells[src])
+    let m = Move { src, dst }
+    if role == 'p' && (dst < 30 || dst > 90) {
+        if uci.len() != 5 { fail .Invalid("Missing promotion $uci") }
+        m.promotion = uci.byte(4)
+        match m.promotion { 'q' | 'r' | 'b' | 'n' => (), _ => fail .Invalid("Invalid promotion $uci") }
+    } else if uci.len() == 5 { fail .Invalid("Unexpected promotion $uci") }
+    if role == 'k' && (src+2 == dst || dst+2 == src) {
+        if candidates(p,dst,role,src).contains(m) { return Transition { played: m, next: p.after(m) } }
+    } else if reaches(p,src,dst,role) {
+        let q = p.after(m)
+        if !q.attacked(if p.white { q.wk } else { q.bk },q.white) { return Transition { played: m, next: move q } }
+    }
+    fail .Invalid("Illegal move $uci")
+}
+
+pub fn Position.find(p: Position, uci: str) -> Move fails { Error } {
+    let step = validate_uci(p,uci)?
+    step.played
+}
+
+priv fn notation(p: Position, m: Move, moves: Vec<Move>) -> str {
+    let c = std.text.ascii_upper(p.cells[m.src])
+    let a = 2*index(m.src)
+    let b = 2*index(m.dst)
+    let text = ""
+    if c == 'K' {
+        if m.src + 2 == m.dst { return "O-O" }
+        if m.src == m.dst + 2 { return "O-O-O" }
+    }
+    let capture = p.cells[m.dst] != 0 || (c == 'P' && p.ep == m.dst)
+    if c == 'P' {
+        if capture { text.push(NAMES[a..a+1]) }
+    } else {
+        text.push(letter(c))
+        let ambiguous = false
+        let same_file = false
+        let same_rank = false
+        for other in moves {
+            if other.src == m.src || other.dst != m.dst || p.cells[other.src] != p.cells[m.src] { continue }
+            ambiguous = true
+            if other.src % 10 == m.src % 10 { same_file = true }
+            if other.src / 10 == m.src / 10 { same_rank = true }
+        }
+        if ambiguous {
+            if !same_file || same_rank { text.push(NAMES[a..a+1]) }
+            if same_file { text.push(NAMES[a+1..a+2]) }
+        }
+    }
+    if capture { text.push("x") }
+    text.push(NAMES[b..b+2])
+    if m.promotion != 0 { text.push("=${letter(std.text.ascii_upper(m.promotion))}") }
+    text
+}
+
+pub fn Position.san(p: Position, m: Move) -> str {
+    let role = std.text.ascii_lower(p.cells[m.src])
+    let moves = if role == 'k' || role == 'p' { Vec.new<Move>() } else { candidates(p,m.dst,role,0) }
+    let s = notation(p,m,moves)
+    let q = p.after(m)
+    if q.check() { s.push(if !has_move(q) { "#" } else { "+" }) }
+    s
+}
+
+// Normalize only the move token. Names, comments and tag values are opaque.
+priv fn move_text(token: str) -> str {
+    let s = token.clone()
+    for i in 0..token.len() {
+        if token.byte(i) < 128 { continue }
+        s = s.replace("–","-").replace("−","-").replace("×","x")
+        s = s.replace("♔","K").replace("♕","Q").replace("♖","R").replace("♗","B").replace("♘","N")
+        s = s.replace("♚","K").replace("♛","Q").replace("♜","R").replace("♝","B").replace("♞","N")
+        s = s.replace("♙","").replace("♟","")
+        break
+    }
+    if s.contains("(") { s = s.replace("(Q)","=Q").replace("(R)","=R").replace("(N)","=N").replace("(B)","=B") }
+    if s.starts_with("0-") || s.starts_with("o-") { s = s.replace("0","O").replace("o","O") }
+    s
+}
+
+// Compare long algebraic forms with a generated legal move. An explicit
+// piece, capture marker or promotion must agree with the board.
+priv fn long_form(p: Position, m: Move, text: str) -> bool {
+    if text.len() < 4 { return false }
+    let role = std.text.ascii_upper(p.cells[m.src])
+    let from = name(m.src)
+    let dest = name(m.dst)
+    let capture = p.cells[m.dst] != 0 || (role == 'P' && p.ep == m.dst)
+    let prefix = if role == 'P' { "" } else { letter(role) }
+    let suffix = if m.promotion == 0 { "" } else { "=${letter(std.text.ascii_upper(m.promotion))}" }
+    let sep = if capture { "x" } else { "-" }
+    text == m.uci() || text == "$from$dest$suffix" || text == "$from$sep$dest$suffix" ||
+        text == "$prefix$from$dest$suffix" || text == "$prefix$from$sep$dest$suffix"
+}
+
+// The common unambiguous SAN forms need no string building. The full
+// formatter remains the authority for disambiguation and promotions.
+priv fn short_form(p: Position, m: Move, moves: Vec<Move>, text: str) -> bool {
+    if m.promotion != 0 || moves.len() > 1 { return notation(p,m,moves) == text }
+    let piece = std.text.ascii_upper(p.cells[m.src])
+    if piece == 'K' && (m.src+2 == m.dst || m.dst+2 == m.src) { return false }
+    let capture = p.cells[m.dst] != 0 || (piece == 'P' && p.ep == m.dst)
+    if piece == 'P' {
+        if !capture { return text.len() == 2 }
+        return text.len() == 4 && text.byte(0).to_u64() == 'a' + m.src%10-1 && text.byte(1) == 'x'
+    }
+    text.byte(0) == piece && (if capture { text.len() == 4 && text.byte(1) == 'x' } else { text.len() == 3 })
+}
+
+pub fn Position.read_san(p: Position, token: str) -> Move fails { Error } {
+    if token.is_empty() || token.len() > 64 { fail .Invalid("Invalid move token") }
+    let plain = for i in 0..token.len() {
+        let c = token.byte(i)
+        if c >= 128 || c == '(' || c == '0' || c == 'o' { break false }
+    } else { true }
+    if plain {
+        let last = token.byte(token.len()-1)
+        if last >= '1' && last <= '8' { return resolve(p,token,"",token)? }
+        return read_normal(p,token)?
+    }
+    read_normal(p,move_text(token))?
+}
+
+priv fn read_normal(p: Position, token: str) -> Move fails { Error } {
+    let s = token
+    let suffix = if s.ends_with("++") { "++" } else if s.ends_with("+") { "+" } else if s.ends_with("#") { "#" } else { "" }
+    let text = s[0..s.len()-suffix.len()]
+    // Some writers omit '=' before a promotion piece.
+    if text.len() >= 3 {
+        let n = text.len()
+        let last = text.byte(n-1)
+        if (text.byte(n-2) == '8' || text.byte(n-2) == '1') && (last == 'Q' || last == 'R' || last == 'B' || last == 'N') {
+            return resolve(p,"${text[0..n-1]}=${letter(last)}",suffix,token)?
+        }
+    }
+    resolve(p,text,suffix,token)?
+}
+
+priv fn resolve(p: Position, text: str, suffix: str, token: str) -> Move fails { Error } {
+    if text.len() < 2 { fail .Invalid("Invalid move $token") }
+    // A coordinate move may omit the piece letter, including on castling.
+    let offset: u64 = if std.text.is_ascii_upper(text.byte(0)) { 1 } else { 0 }
+    let origin = if text.len() >= offset+4 && text.byte(offset+2) != '=' { uci_square(text,offset) } else { 0u64 }
+    let role = if offset == 1 { std.text.ascii_lower(text.byte(0)) }
+        else if origin != 0 { std.text.ascii_lower(p.cells[origin]) }
+        else { 'p' }
+    let end = text.len()
+    if end >= 4 && text.byte(end-2) == '=' { end -= 2 }
+    else if end == 5 && origin != 0 && std.text.is_ascii_lower(text.byte(4)) { end -= 1 }
+    let castle = text == "O-O" || text == "O-O-O"
+    let dst = if castle {
+        let king = if p.white { p.wk } else { p.bk }
+        if text == "O-O" { king+2 } else { king-2 }
+    } else { uci_square(text,end-2) }
+    if !castle && (role == 0 || dst == 0) { fail .Invalid("Invalid move $token") }
+    let moves = candidates(p,dst,if castle { 'k' } else { role },origin)
+    for m in moves {
+        if m.dst != dst { continue }
+        if castle {
+            if std.text.ascii_lower(p.cells[m.src]) != 'k' { continue }
+        } else if origin != 0 {
+            if !long_form(p,m,text) { continue }
+        } else if !short_form(p,m,moves,text) { continue }
+        if suffix.is_empty() { return m }
+        let q = p.after(m)
+        if !q.check() { continue }
+        if suffix == "++" || (suffix == "#") == !has_move(q) { return m }
+    }
+    fail .Invalid("Illegal or ambiguous move $token")
+}
+
+pub fn Position.effective_ep(p: Position) -> u64 {
+    if p.ep != 0 {
+        for m in candidates(p,p.ep,'p',0) {
+            if m.dst == p.ep && std.text.ascii_lower(p.cells[m.src]) == 'p' { return p.ep }
+        }
+    }
+    0
+}
+
+pub fn Position.same(p: Position, q: Position) -> bool {
+    p.white == q.white && p.rights == q.rights && p.cells == q.cells && p.effective_ep() == q.effective_ep()
+}

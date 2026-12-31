@@ -1,0 +1,127 @@
+namespace chess
+
+// a1 is bit 0. Shared by legal move generation and endgame reachability.
+priv const BOARD: u64 = 0xffffffffffffffff
+priv const LEFT: u64 = 0xfefefefefefefefe
+priv const RIGHT: u64 = 0x7f7f7f7f7f7f7f7f
+
+priv fn sideways(bits: u64) -> u64 { ((bits & LEFT) >> 1) | ((bits & RIGHT) << 1) }
+priv fn straight(bits: u64) -> u64 { sideways(bits) | (bits << 8) | (bits >> 8) }
+priv fn diagonal(bits: u64) -> u64 { let f = sideways(bits); (f << 8) | (f >> 8) }
+priv fn horses(bits: u64) -> u64 {
+    let a = sideways(bits)
+    let b = ((bits & LEFT & (LEFT << 1)) >> 2) | ((bits & RIGHT & (RIGHT >> 1)) << 2)
+    (a << 16) | (a >> 16) | (b << 8) | (b >> 8)
+}
+priv fn advance(bits: u64, white: bool) -> u64 { if white { bits << 8 } else { bits >> 8 } }
+
+priv fn adjacent(bits: u64) -> u64 { straight(bits) | diagonal(bits) }
+
+// Generate the geometry once at compile time. Line masks exclude the origin.
+@derive(Copy)
+priv enum Pattern { Knight, King, Rank, File, Rising, Falling }
+priv fn masks(pattern: Pattern) -> [u64;64] {
+    let moves: [u64;64] = [0;64]
+    for i in 0..64 {
+        let bit = 1u64 << i
+        moves[i] = match pattern {
+            .Knight => horses(bit),
+            .King => adjacent(bit),
+            .Rank => (0xffu64 << (i & 56)) ^ bit,
+            .File => (0x0101010101010101u64 << (i & 7)) ^ bit,
+            .Rising | .Falling => {
+                let ray = bit
+                for j in 0..7 {
+                    let east = (ray & RIGHT) << 1
+                    let west = (ray & LEFT) >> 1
+                    ray = ray | (if pattern is .Rising { (east << 8) | (west >> 8) } else { (east >> 8) | (west << 8) })
+                }
+                ray ^ bit
+            },
+        }
+    }
+    moves
+}
+
+priv const KNIGHTS: [u64;64] = masks(.Knight)
+priv const KINGS: [u64;64] = masks(.King)
+priv const RANKS: [u64;64] = masks(.Rank)
+priv const FILES: [u64;64] = masks(.File)
+priv const RISING: [u64;64] = masks(.Rising)
+priv const FALLING: [u64;64] = masks(.Falling)
+
+@inline(always)
+priv fn rook_span(i: u64, occupied: u64) -> u64 {
+    rank_attacks(i,occupied) | file_attacks(i,occupied)
+}
+
+@inline(always)
+priv fn bishop_span(i: u64, occupied: u64) -> u64 {
+    diagonal_attacks(i,occupied,RISING[i]) | diagonal_attacks(i,occupied,FALLING[i])
+}
+
+// A diagonal has at most one square per file. Fold ranks into the high
+// byte, look up the horizontal span, then copy it back onto the diagonal.
+@inline(always)
+priv fn diagonal_attacks(i: u64, occupied: u64, line: u64) -> u64 {
+    let repeat = 0x0101010101010101u64
+    let bits = (occupied & line).wrapping_mul(repeat)
+    let index = ((bits >> 54) & 504) | (i & 7)
+    HORIZONTAL[index].to_u64().wrapping_mul(repeat) & line
+}
+
+// 64 possible patterns on the six interior squares times eight origins.
+// Edge occupancy never affects the span. Include the first blocker.
+priv fn rank_table() -> [u8;512] {
+    let moves: [u8;512] = [0;512]
+    for i in 0..512 {
+        let bit = 1u64 << (i & 7)
+        let occupied = (i >> 3) << 1
+        let span: u64 = 0
+        let left = bit >> 1
+        let right = bit << 1
+        while left != 0 {
+            span = span | left
+            if occupied & left != 0 { break }
+            left = left >> 1
+        }
+        while right < 256 {
+            span = span | right
+            if occupied & right != 0 { break }
+            right = right << 1
+        }
+        moves[i] = span.to_u8()
+    }
+    moves
+}
+
+priv const HORIZONTAL: [u8;512] = rank_table()
+
+@inline(always)
+priv fn rank_attacks(i: u64, occupied: u64) -> u64 {
+    let rank = i & 56
+    let index = (((occupied >> rank) & 126) << 2) | (i & 7)
+    HORIZONTAL[index].to_u64() << rank
+}
+
+priv fn file_table() -> [u64;512] {
+    let moves: [u64;512] = [0;512]
+    for i in 0..512 {
+        for j in 0..8 {
+            if HORIZONTAL[i].to_u64() & (1u64 << j) != 0 { moves[i] = moves[i] | (1u64 << (8*j)) }
+        }
+    }
+    moves
+}
+
+priv const VERTICAL: [u64;512] = file_table()
+
+@inline(always)
+priv fn file_attacks(i: u64, occupied: u64) -> u64 {
+    let file = i & 7
+    // After alignment on file A, bits 8,16,...,48 land at 56..61
+    // using shifts of 48,41,...,13. Leave three low bits for the origin.
+    let bits = (occupied >> file) & 0x0001010101010100
+    let index = ((bits.wrapping_mul(0x0001020408102000) >> 53) & 504) | (i >> 3)
+    VERTICAL[index] << file
+}

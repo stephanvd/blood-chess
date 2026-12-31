@@ -1,0 +1,58 @@
+namespace chess
+
+// A slot collision only evicts a result. The depth and every board field
+// must match, including castling rights, side to move and en passant.
+priv struct PerftEntry {
+    position: Board
+    depth: u64
+    leaves: u64
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn perft_slot(p: Board, depth: u64, mask: u64) -> u64 {
+    let bits = p.us ^ p.enemy.rotate_left(29) ^ p.pawns.rotate_left(11) ^
+        p.knights.rotate_left(41) ^ p.orthogonal.rotate_left(7) ^ p.diagonal.rotate_left(53) ^
+        p.ep ^ (p.rights.to_u64() << 16) ^ depth
+    let mixed = bits * 0x9e3779b97f4a7c15u64
+    (mixed ^ (mixed >> 32) ^ (mixed >> 48)) & mask
+}
+
+priv fn cached_lines(p: Board, depth: u64, mut table: Vec<PerftEntry>) -> u64 {
+    let slot = perft_slot(p,depth,table.len()-1)
+    if table[slot].depth == depth && table[slot].position == p { return table[slot].leaves }
+    let leaves: u64 = 0
+    if depth == 2 { leaves = traverse(p,2) }
+    else {
+        let moves = Vec.with_capacity<Move>(32)
+        let _ = generate(p,mut moves,.List,ReplyPlan {})
+        for m in moves {
+            let child = play(p,index(m.src),index(m.dst),m.promotion)
+            leaves += cached_lines(child,depth-1,mut table)
+        }
+    }
+    table[slot] = PerftEntry { position: p.clone(), depth, leaves }
+    leaves
+}
+
+/// Serial perft with a bounded, per-call transposition table. The first
+/// independent move orders can converge after three plies. Keep the final
+/// two plies together so they use the same grouped counter as plain perft.
+pub fn Position.perft_cached(p: Position, depth: u64) -> u64 {
+    if depth < 5 { return p.perft(depth) }
+    let root = board(p)
+    let size = if depth == 5 { 16384u64 } else { 131072u64 }
+    let table = Vec.filled(size,PerftEntry { position: root.clone(), depth: 0, leaves: 0 })
+    cached_lines(root,depth,mut table)
+}
+
+test "perft table collisions cannot substitute another board or depth" {
+    let p = board(parse("startpos")?)
+    let q = board(parse("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")?)
+    let table = Vec.filled(1,PerftEntry { position: p.clone(), depth: 0, leaves: 0 })
+    assert cached_lines(p,2,mut table) == 400
+    assert cached_lines(q,2,mut table) == 191
+    assert cached_lines(p,2,mut table) == 400
+    assert cached_lines(p,3,mut table) == 8902
+    assert cached_lines(p,3,mut table) == 8902
+}

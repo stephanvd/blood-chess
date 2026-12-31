@@ -1,0 +1,5 @@
+Package {
+    name: "notation_bench"
+    caps: [.Stdio]
+    deps: [Dep { name: "chess" }]
+}

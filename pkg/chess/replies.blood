@@ -1,0 +1,650 @@
+namespace chess
+
+// At depth two each sibling changes only two squares, except for
+// castling and en passant. Record which changes invalidate the opponent's
+// king moves or pins. Reuse the other pieces' mobility on untouched rays.
+// Even a full group covers at most two plies. Only these bounded
+// calculations use wrapping arithmetic. Recursive sums remain checked.
+priv struct ReplyPlan {
+    sparse: bool = false
+    single: bool = false // No knights and at most one rook on either side.
+    // Changes here may alter an existing attack, pin or castling path.
+    pinners: u64 = 0
+    fixed_from: u64 = 0 // Castling paths and blockers that require full generation.
+    zone: u64 = 0
+    sensitive_from: u64 = 0
+    sensitive_to: u64 = 0
+    // Arrival squares from which each piece can threaten the king or its exits.
+    rook_threats: u64 = 0
+    bishop_threats: u64 = 0
+    knight_threats: u64 = 0
+    pawn_threats: u64 = 0
+    king_threats: u64 = 0
+    // Baseline replies from the king and pieces pinned to it.
+    king_and_pinned: u64 = 0
+    pinned: u64 = 0
+    orthogonal_reach: u64 = 0
+    diagonal_reach: u64 = 0
+    diagonal_moves: u64 = 0
+    orthogonal_moves: u64 = 0
+    mobility: u64 = 0
+    escape: u64 = 0
+    castles: u64 = 0
+    // Landing beyond a defender on these rays can create a new pin.
+    critical_rook: u64 = 0
+    critical_bishop: u64 = 0
+    // After filtering king threats, moves wholly inside this mask
+    // leave the number of replies unchanged.
+    stable: u64 = 0
+    total: u64 = 0
+}
+
+@overflow(wrap)
+priv fn prepare_replies(p: Board) -> ReplyPlan {
+    if p.rights == 0 && p.diagonal == 0 && (p.us & p.orthogonal).popcount() <= 2 && (p.enemy & p.orthogonal).popcount() <= 2 {
+        let single = p.knights == 0 && (p.us & p.orthogonal).clear_lowest() == 0 && (p.enemy & p.orthogonal).clear_lowest() == 0
+        return ReplyPlan { sparse: true, single }
+    }
+    let k = p.other
+    let king = 1u64 << k
+    let ours = p.us
+    let theirs = p.enemy
+    let occupied = (ours | theirs) ^ king
+    let ring = KINGS[k]
+    // Include the king itself to detect checks. Capturing a friendly
+    // neighbor may create a new escape, so send those moves to full_reply.
+    let zone = (ring & (BOARD ^ theirs)) | king
+    let mask: u8 = if p.white { 4 } else { 1 }
+    let castles: u64 = 0
+    let plan = ReplyPlan { sensitive_to: ring & theirs }
+    // Vacating any square on the path (even b1/b8) can enable castling.
+    if p.rights & mask != 0 {
+        let path = (king << 1) | (king << 2)
+        plan.sensitive_from = plan.sensitive_from | path
+        if occupied & path == 0 {
+            plan.sensitive_to = plan.sensitive_to | path | (king << 3)
+            castles = castles | (king << 2)
+        }
+    }
+    if p.rights & (mask*2) != 0 {
+        let path = (king >> 1) | (king >> 2) | (king >> 3)
+        plan.sensitive_from = plan.sensitive_from | path
+        if occupied & path == 0 {
+            plan.sensitive_to = plan.sensitive_to | path | (king >> 4)
+            castles = castles | (king >> 2)
+        }
+    }
+    zone = zone | castles
+    plan.fixed_from = plan.sensitive_from
+    plan.zone = zone
+    if p.knights & ours != 0 { plan.knight_threats = horses(zone) }
+    plan.king_threats = adjacent(zone)
+    plan.pawn_threats = advance(sideways(zone),!p.white)
+    plan.sensitive_from = plan.sensitive_from | (plan.knight_threats & p.knights) | (plan.pawn_threats & p.pawns) | (plan.king_threats & (1u64 << p.king))
+    let danger = advance(sideways(ours & p.pawns),p.white) | KINGS[p.king]
+    if ours & p.knights != 0 { danger = danger | horses(ours & p.knights) }
+    let safe = zone & (BOARD ^ danger)
+    // A pawn attacking an exit is already marked sensitive. Until that
+    // pawn moves, a change to any slider on the exit cannot make it safe.
+    zone = zone & (BOARD ^ advance(sideways(ours & p.pawns),p.white))
+    while zone != 0 {
+        let i = zone.trailing_zeros()
+        zone = zone.clear_lowest()
+        let bit = 1u64 << i
+        let r = rook_attacks(i,occupied)
+        let d = bishop_attacks(i,occupied)
+        plan.rook_threats = plan.rook_threats | r
+        plan.bishop_threats = plan.bishop_threats | d
+        // A slider landing behind the first defender can also create a pin.
+        if i == k {
+            plan.critical_rook = rook_attacks(i,occupied ^ (r & theirs)) & (BOARD ^ r)
+            plan.critical_bishop = bishop_attacks(i,occupied ^ (d & theirs)) & (BOARD ^ d)
+            plan.rook_threats = plan.rook_threats | plan.critical_rook
+            plan.bishop_threats = plan.bishop_threats | plan.critical_bishop
+        }
+        if i != k && (r | d) & ours == 0 { continue }
+        let aligned = ours & (((RANKS[i] | FILES[i]) & p.orthogonal) | ((RISING[i] | FALLING[i]) & p.diagonal))
+        while aligned != 0 {
+            let slider = aligned & aligned.wrapping_neg()
+            aligned = aligned.clear_lowest()
+            let between = through(i,slider) & ((bit-1) ^ (slider-1)) & (BOARD ^ slider)
+            let blockers = between & occupied
+            if blockers == 0 {
+                safe = safe & (BOARD ^ bit)
+                plan.sensitive_from = plan.sensitive_from | slider
+                plan.sensitive_to = plan.sensitive_to | between
+            } else if blockers.clear_lowest() == 0 {
+                if i == k && blockers & theirs != 0 {
+                    plan.pinners = plan.pinners | slider
+                    plan.sensitive_from = plan.sensitive_from | slider
+                    plan.sensitive_to = plan.sensitive_to | between
+                    // The pin stays intact unless the attacker moves or a
+                    // piece lands on the segment. Count its replies once.
+                    plan.pinned = plan.pinned | blockers
+                    if blockers & p.pawns != 0 {
+                        plan.king_and_pinned += pawn_total(blockers,blockers,ours,ours | theirs,through(k,slider),!p.white)
+                    } else {
+                        let straight = slider & (RANKS[k] | FILES[k]) != 0
+                        let parallel = if straight { p.orthogonal } else { p.diagonal }
+                        if blockers & parallel != 0 { plan.king_and_pinned += between.popcount() }
+                    }
+                }
+                plan.fixed_from = plan.fixed_from | blockers
+                plan.sensitive_from = plan.sensitive_from | blockers
+            } else if i == k && blockers & theirs != 0 && blockers.popcount() == 2 {
+                // Vacating one of two blockers can pin the other.
+                plan.fixed_from = plan.fixed_from | blockers
+                plan.sensitive_from = plan.sensitive_from | blockers
+            }
+        }
+    }
+    plan.escape = ring & safe
+    plan.castles = safe & castles & sideways(safe & sideways(king))
+    plan.king_and_pinned += plan.escape.popcount() + plan.castles.popcount()
+    let mobile = theirs ^ plan.pinned
+    let allowed = BOARD ^ theirs
+    let (rooks,orth) = sliders(p.orthogonal & mobile,ours | theirs,allowed,true)
+    let (bishops,diag) = sliders(p.diagonal & mobile,ours | theirs,allowed,false)
+    let moves = rooks + bishops + knight_moves(p.knights & mobile,allowed)
+    let reach = orth | diag
+    plan.mobility = moves
+    plan.orthogonal_moves = rooks
+    plan.diagonal_moves = bishops
+    plan.orthogonal_reach = orth
+    plan.diagonal_reach = diag
+    let pawns = p.pawns & theirs & (BOARD ^ plan.pinned)
+    let up = advance(pawns,!p.white)
+    let third = if p.white { 0xff0000000000u64 } else { 0xff0000u64 }
+    plan.stable = BOARD ^ (reach | theirs | up | sideways(up) | advance(up & third,!p.white))
+    plan.total = plan.king_and_pinned + moves + pawn_total(pawns,pawns,ours,ours | theirs,BOARD,!p.white)
+    plan
+}
+
+@inline(never)
+priv fn full_reply(p: Board, a: u64, b: u64, promotion: u8) -> u64 {
+    count_moves(play(p,a,b,promotion))
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn pawn_replies(p: Board, plan: ReplyPlan, targets: u64, delta: i64) -> u64 {
+    let todo = targets
+    let n: u64 = 0
+    if delta == 8 || delta == -8 || delta == 16 || delta == -16 {
+        // Shift all eligible origins together. A double push next to an
+        // opposing pawn may give it a new en passant capture.
+        let start = plan.stable & (BOARD ^ plan.sensitive_from)
+        let possible = advance(start,p.white)
+        let stable = targets & plan.stable & (BOARD ^ (plan.sensitive_to | plan.pawn_threats | BACK_RANKS))
+        if delta == 16 || delta == -16 {
+            possible = advance(possible,p.white) & (BOARD ^ sideways(p.pawns & p.enemy))
+        }
+        let same = possible & stable
+        todo = todo ^ same
+        n = same.popcount() * plan.total
+    }
+    while todo != 0 {
+        let b = todo.trailing_zeros()
+        let to = todo & todo.wrapping_neg()
+        let a = step(b,-delta)
+        let from = 1u64 << a
+        if to & BACK_RANKS != 0 {
+            n += promoted_replies(p,plan,a,b)
+        } else if from & plan.sensitive_from != 0 || to & (plan.sensitive_to | plan.pawn_threats | p.ep) != 0 ||
+            ((a ^ b) == 16 && sideways(to) & p.enemy & p.pawns != 0) {
+            n += full_reply(p,a,b,0)
+        } else { n += ordinary_replies(p,plan,from,to) }
+        todo = todo.clear_lowest()
+    }
+    n
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ordinary_replies(p: Board, plan: ReplyPlan, from: u64, to: u64) -> u64 {
+    // From here on, us is the side replying.
+    let us = p.enemy & (BOARD ^ to)
+    let enemy = p.us ^ (from | to)
+    let occupied = us | enemy
+    let n = plan.king_and_pinned
+    let allowed = BOARD ^ us
+    let pawns = p.pawns & us & (BOARD ^ plan.pinned)
+    n += pawn_total(pawns,pawns,enemy,occupied,BOARD,!p.white)
+    // A quiet move outside every slider ray leaves both knight and
+    // slider counts unchanged. Captures can also free a friendly square.
+    let mobile = us & (BOARD ^ plan.pinned)
+    if to & p.enemy != 0 {
+        return n + piece_moves(p,mobile,occupied,allowed)
+    }
+    let moves = n + plan.mobility
+    if (from | to) & (plan.orthogonal_reach | plan.diagonal_reach) == 0 { return moves }
+    if (from | to) & plan.orthogonal_reach != 0 {
+        let (rooks,_) = sliders(p.orthogonal & mobile,occupied,allowed,true)
+        moves = moves + rooks - plan.orthogonal_moves
+    }
+    if (from | to) & plan.diagonal_reach != 0 {
+        let (bishops,_) = sliders(p.diagonal & mobile,occupied,allowed,false)
+        moves = moves + bishops - plan.diagonal_moves
+    }
+    moves
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn piece_moves(p: Board, mobile: u64, occupied: u64, allowed: u64) -> u64 {
+    let (rooks,_) = sliders(p.orthogonal & mobile,occupied,allowed,true)
+    let (bishops,_) = sliders(p.diagonal & mobile,occupied,allowed,false)
+    rooks + bishops + knight_moves(p.knights & mobile,allowed)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn knight_moves(bits: u64, allowed: u64) -> u64 {
+    let moves: u64 = 0
+    let knights = bits
+    while knights != 0 {
+        moves += (KNIGHTS[knights.trailing_zeros()] & allowed).popcount()
+        knights = knights.clear_lowest()
+    }
+    moves
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn sliders(bits: u64, occupied: u64, allowed: u64, straight: bool) -> (u64,u64) {
+    let moves: u64 = 0
+    let reach: u64 = 0
+    let todo = bits
+    if todo != 0 {
+        let i = todo.trailing_zeros()
+        reach = (if straight { rook_attacks(i,occupied) } else { bishop_attacks(i,occupied) }) & allowed
+        moves = reach.popcount()
+        todo = todo.clear_lowest()
+    }
+    while todo != 0 {
+        let i = todo.trailing_zeros()
+        let attacks = (if straight { rook_attacks(i,occupied) } else { bishop_attacks(i,occupied) }) & allowed
+        moves += attacks.popcount()
+        reach = reach | attacks
+        todo = todo.clear_lowest()
+    }
+    (moves,reach)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn pawn_total(push: u64, mobile: u64, enemy: u64, occupied: u64, allowed: u64, white: bool) -> u64 {
+    let up = advance(push,white) & (BOARD ^ occupied)
+    let third = if white { 0xff0000u64 } else { 0xff0000000000u64 }
+    let double = advance(up & third,white) & (BOARD ^ occupied) & allowed
+    let single = up & allowed
+    let captures = advance(mobile,white)
+    let left = ((captures & LEFT) >> 1) & enemy & allowed
+    let right = ((captures & RIGHT) << 1) & enemy & allowed
+    // Pawn pushes end on empty squares and captures on occupied ones.
+    // Pair one of each to count both with a single popcount.
+    let n = (single | left).popcount() + (double | right).popcount()
+    if (up | captures) & BACK_RANKS != 0 { n += 3*(((single | left) & BACK_RANKS).popcount() + (right & BACK_RANKS).popcount()) }
+    n
+}
+
+// With at most two rooks per side and no bishops, queens or castling,
+// trace the rooks directly. Passing a literal flag to the inline helpers
+// removes the second rook and knight logic for simpler endings.
+@inline(never)
+priv fn sparse_pawn_reply(p: Board, a: u64, b: u64, promotion: u8, single: bool) -> u64 {
+    if single { pawn_ending(p,a,b,promotion,true) } else { pawn_ending(p,a,b,promotion,false) }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn pawn_ending(p: Board, a: u64, b: u64, promotion: u8, single: bool) -> u64 {
+    let from = 1u64 << a
+    let to = 1u64 << b
+    // From here on, us is the side replying.
+    let us = p.enemy & (BOARD ^ to)
+    let enemy = p.us ^ (from | to)
+    let occupied = us | enemy
+    if promotion != 0 || p.ep == to || ((a ^ b) == 16 && sideways(to) & us & p.pawns != 0) { return full_reply(p,a,b,promotion) }
+    let pawns = (p.pawns & p.us) ^ (from | to)
+    let danger = KINGS[p.king] | advance(sideways(pawns),p.white)
+    if !single && p.knights & p.us != 0 { danger = danger | horses(p.knights & p.us) }
+    sparse_count(p,us,enemy,occupied,danger,p.orthogonal & p.us,to,single)
+}
+
+// Lift the moving rook once. Each empty destination adds any captures
+// of that rook and blocks pawn pushes ending on it or passing through it.
+// A promotion changes the count by four, including the ordinary move.
+@inline(always)
+@overflow(wrap)
+priv fn quiet_pawn_replies(pawns: u64, enemy: u64, occupied: u64, targets: u64, white: bool) -> u64 {
+    let up = advance(pawns,white)
+    let single = up & (BOARD ^ occupied)
+    let third = if white { 0xff0000u64 } else { 0xff0000000000u64 }
+    let double = advance(single & third,white) & (BOARD ^ occupied)
+    let left = (up & LEFT) >> 1
+    let right = (up & RIGHT) << 1
+    let base = pawn_total(pawns,pawns,enemy,occupied,BOARD,white)
+    let n = targets.popcount() * base
+    n += (targets & left).popcount() + (targets & right).popcount()
+    n -= (targets & single).popcount() + (targets & (double | advance(double,!white))).popcount()
+    if up & BACK_RANKS != 0 {
+        let back = targets & BACK_RANKS
+        n += 3*((back & left).popcount() + (back & right).popcount())
+        n -= 3*(back & single).popcount()
+    }
+    n
+}
+
+@inline(never)
+priv fn sparse_pieces(p: Board, i: u64, targets: u64, single: bool) -> u64 {
+    if single { piece_ending(p,i,targets,true) } else { piece_ending(p,i,targets,false) }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn piece_ending(p: Board, i: u64, targets: u64, single: bool) -> u64 {
+    let todo = targets
+    let n: u64 = 0
+    let rest = p.us ^ (1u64 << i)
+    let pawn_attacks = advance(sideways(p.pawns & p.us),p.white)
+    if !single && p.knights & rest != 0 { pawn_attacks = pawn_attacks | horses(p.knights & rest) }
+    let other_rooks = p.orthogonal & rest
+    let k = p.other
+    let king = 1u64 << k
+    let lines = RANKS[k] | FILES[k]
+    let knight = !single && (1u64 << i) & p.knights != 0
+    let moving_rook = i != p.king && !knight
+    let danger = if i == p.king { pawn_attacks } else { pawn_attacks | KINGS[p.king] }
+    let checks = if moving_rook { lines } else if knight { KNIGHTS[k] } else { 0 }
+    let quiet = todo & (BOARD ^ (p.enemy | checks))
+    let occupied = p.enemy | rest
+    // Group quiet destinations only if lifting the piece left no
+    // standing check or pin. Otherwise the landing square can change it.
+    if !single && other_rooks & lines != 0 {
+        let aligned = other_rooks & lines
+        while aligned != 0 {
+            let bit = aligned & aligned.wrapping_neg()
+            let line = if bit & RANKS[k] != 0 { RANKS[k] } else { FILES[k] }
+            let between = line & ((king-1) ^ (bit-1)) & (BOARD ^ bit)
+            let blockers = between & occupied
+            if blockers == 0 || (blockers & p.enemy != 0 && blockers.clear_lowest() == 0) { quiet = 0 }
+            aligned = aligned.clear_lowest()
+        }
+    }
+    if single && !moving_rook { quiet = 0 }
+    if quiet != 0 {
+        todo = todo ^ quiet
+        let escapes = KINGS[k] & (BOARD ^ (danger | p.enemy))
+        let pawns = p.pawns & p.enemy
+        let reply = p.orthogonal & p.enemy
+        if !single { n += quiet.popcount() * knight_moves(p.knights & p.enemy,BOARD ^ p.enemy) }
+        n += quiet_pawn_replies(pawns,rest,occupied,quiet,!p.white)
+        let second = reply.clear_lowest()
+        let extra = other_rooks.clear_lowest()
+        while quiet != 0 {
+            let to = quiet & quiet.wrapping_neg()
+            let b = quiet.trailing_zeros()
+            let attacks = if moving_rook { rook_attacks(b,occupied ^ king) } else if knight { KNIGHTS[b] } else { KINGS[b] }
+            let occ = occupied | to
+            if !single && other_rooks != 0 { attacks = attacks | rook_attacks(other_rooks.trailing_zeros(),occ ^ king) }
+            if !single && extra != 0 { attacks = attacks | rook_attacks(extra.trailing_zeros(),occ ^ king) }
+            n += (escapes & (BOARD ^ attacks)).popcount()
+            if reply != 0 { n += (rook_attacks(reply.trailing_zeros(),occ) & (BOARD ^ p.enemy)).popcount() }
+            if !single && second != 0 { n += (rook_attacks(second.trailing_zeros(),occ) & (BOARD ^ p.enemy)).popcount() }
+            quiet = quiet.clear_lowest()
+        }
+    }
+    while todo != 0 {
+        let to = todo & todo.wrapping_neg()
+        let us = p.enemy & (BOARD ^ to)
+        let enemy = rest | to
+        let attacks = if moving_rook { 0 } else if knight { KNIGHTS[todo.trailing_zeros()] } else { KINGS[todo.trailing_zeros()] }
+        let rooks = if moving_rook { other_rooks | to } else { other_rooks }
+        n += sparse_count(p,us,enemy,us | enemy,danger | attacks,rooks,if knight { to } else { 0 },single)
+        todo = todo.clear_lowest()
+    }
+    n
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn sparse_count(p: Board, us: u64, enemy: u64, occupied: u64, initial: u64, rook: u64, to: u64, single: bool) -> u64 {
+    let king = 1u64 << p.other
+    let danger = initial
+    let allowed = BOARD ^ us
+    let pinned: u64 = 0
+    if to != 0 && danger & king != 0 { allowed = to }
+    let todo = rook
+    if !single {
+        if rook != 0 {
+            danger = danger | rook_attacks(rook.trailing_zeros(),occupied ^ king)
+            let next = rook.clear_lowest()
+            if next != 0 { danger = danger | rook_attacks(next.trailing_zeros(),occupied ^ king) }
+        }
+        todo = rook & (RANKS[p.other] | FILES[p.other])
+    }
+    while todo != 0 {
+        let bit = todo & todo.wrapping_neg()
+        if single { danger = danger | rook_attacks(todo.trailing_zeros(),occupied ^ king) }
+        if !single || bit & (RANKS[p.other] | FILES[p.other]) != 0 {
+            let line = if bit & RANKS[p.other] != 0 { RANKS[p.other] } else { FILES[p.other] }
+            let between = line & ((king-1) ^ (bit-1)) & (BOARD ^ bit)
+            let blockers = between & occupied
+            if blockers == 0 { allowed = allowed & (between | bit) }
+            else if blockers.clear_lowest() == 0 { pinned = pinned | (blockers & us) }
+        }
+        if single { break }
+        todo = todo.clear_lowest()
+    }
+    let n = (KINGS[p.other] & (BOARD ^ (us | danger))).popcount()
+    if !single { n += knight_moves(p.knights & us & (BOARD ^ pinned),allowed) }
+    let reply_rook = p.orthogonal & us
+    if !single && reply_rook & pinned == 0 {
+        let (moves,_) = sliders(reply_rook,occupied,allowed,true)
+        n += moves
+        reply_rook = 0
+    }
+    while reply_rook != 0 {
+        let targets = rook_attacks(reply_rook.trailing_zeros(),occupied) & allowed
+        let bit = reply_rook & reply_rook.wrapping_neg()
+        if pinned & bit != 0 { targets = targets & through(p.other,bit) }
+        n += targets.popcount()
+        if single { break }
+        reply_rook = reply_rook.clear_lowest()
+    }
+    let own_pawns = p.pawns & us
+    let mobile = own_pawns & (BOARD ^ pinned)
+    let push = mobile | (own_pawns & pinned & FILES[p.other])
+    n + pawn_total(push,mobile,enemy,occupied,allowed,!p.white)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn piece_replies(p: Board, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+    let from = 1u64 << i
+    let special = plan.sensitive_to
+    if from & plan.sensitive_from != 0 {
+        if from & plan.fixed_from == 0 && (plan.pinners & from == 0 || plan.pinned.clear_lowest() == 0) {
+            return lifted(p,plan,i,targets)
+        }
+        special = BOARD
+    } else if i == p.king { special = special | plan.king_threats | (from << 2) | (from >> 2) }
+    else if from & p.knights != 0 { special = special | plan.knight_threats }
+    else {
+        if from & p.orthogonal != 0 { special = special | plan.rook_threats }
+        if from & p.diagonal != 0 { special = special | plan.bishop_threats }
+    }
+    // Separate moves affecting king safety from ordinary mobility
+    // changes. Count every unaffected destination in one multiplication.
+    let fresh = targets & special
+    let todo = targets ^ fresh
+    let n: u64 = 0
+    if from & plan.stable != 0 {
+        let stable = todo & plan.stable
+        n = stable.popcount() * plan.total
+        todo = todo ^ stable
+    }
+    while todo != 0 {
+        let to = todo & todo.wrapping_neg()
+        n += ordinary_replies(p,plan,from,to)
+        todo = todo.clear_lowest()
+    }
+    if fresh != 0 {
+        if from & plan.sensitive_from == 0 {
+            let must = plan.sensitive_to
+            if i == p.king { must = must | (from << 2) | (from >> 2) }
+            if from & p.orthogonal != 0 { must = must | plan.critical_rook }
+            if from & p.diagonal != 0 { must = must | plan.critical_bishop }
+            let threats = fresh & (BOARD ^ must)
+            fresh = fresh & must
+            while threats != 0 {
+                n += threat_reply(p,plan,from,threats.trailing_zeros())
+                threats = threats.clear_lowest()
+            }
+        }
+        while fresh != 0 {
+            n += full_reply(p,i,fresh.trailing_zeros(),0)
+            fresh = fresh.clear_lowest()
+        }
+    }
+    n
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn threat_reply(p: Board, plan: ReplyPlan, from: u64, b: u64) -> u64 {
+    let to = 1u64 << b
+    let us = p.enemy & (BOARD ^ to)
+    let enemy = p.us ^ (from | to)
+    let occupied = us | enemy
+    let king = 1u64 << p.other
+    let attacks: u64 = if from == (1u64 << p.king) { KINGS[b] } else { 0 }
+    if from & p.knights != 0 { attacks = KNIGHTS[b] }
+    if from & p.orthogonal != 0 { attacks = attacks | rook_attacks(b,occupied ^ king) }
+    if from & p.diagonal != 0 { attacks = attacks | bishop_attacks(b,occupied ^ king) }
+    // Only the arriving piece can change these escapes. A castle also
+    // disappears when the transit square comes under attack.
+    if attacks & king == 0 {
+        let lost = plan.castles & (attacks | sideways(attacks & plan.escape))
+        return ordinary_replies(p,plan,from,to) - (attacks & plan.escape).popcount() - lost.popcount()
+    }
+    checked_replies(p,plan,from,b,attacks,from & p.knights != 0)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn checked_replies(p: Board, plan: ReplyPlan, from: u64, b: u64, attacks: u64, knight: bool) -> u64 {
+    let king = 1u64 << p.other
+    let to = 1u64 << b
+    let us = p.enemy & (BOARD ^ to)
+    let enemy = p.us ^ (from | to)
+    let occupied = us | enemy
+    let allowed = to
+    if !knight { allowed = to | (through(p.other,to) & ((king-1) ^ (to-1))) }
+    let mobile = us & (BOARD ^ plan.pinned)
+    let pawns = p.pawns & mobile
+    let moves = piece_moves(p,mobile,occupied,allowed)
+    (plan.escape & (BOARD ^ attacks)).popcount() + moves + pawn_total(pawns,pawns,enemy,occupied,allowed,!p.white)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn promoted_replies(p: Board, plan: ReplyPlan, a: u64, b: u64) -> u64 {
+    let from = 1u64 << a
+    let to = 1u64 << b
+    if (from & plan.sensitive_from) != 0 || (to & plan.sensitive_to) != 0 || plan.castles != 0 {
+        let n: u64 = 0
+        for promotion in PROMOTIONS { n += full_reply(p,a,b,promotion) }
+        return n
+    }
+    // All four replacements have the same occupancy. Share the reply
+    // count until a promoted piece gives check or pins a defender.
+    let base = ordinary_replies(p,plan,from,to)
+    let king = 1u64 << p.other
+    let occupied = (p.us | p.enemy | to) ^ from ^ king
+    let rook = rook_attacks(b,occupied)
+    let bishop = bishop_attacks(b,occupied)
+    let knight = KNIGHTS[b]
+    let n = if knight & king == 0 { base - (knight & plan.escape).popcount() }
+        else { checked_replies(p,plan,from,b,knight,true) }
+    // A pawn can promote along the very line it was blocking. Look for
+    // pins in the resulting occupancy, after lifting the pawn.
+    let orth = to & (RANKS[p.other] | FILES[p.other]) != 0
+    let diag = to & (RISING[p.other] | FALLING[p.other]) != 0
+    let pin = false
+    if orth || diag {
+        let between = through(p.other,to) & ((king-1) ^ (to-1)) & (BOARD ^ to)
+        let blockers = between & occupied
+        pin = blockers & p.enemy != 0 && blockers.clear_lowest() == 0
+    }
+    if pin && orth { n += full_reply(p,a,b,'r') }
+    else if rook & king != 0 { n += checked_replies(p,plan,from,b,rook,false) }
+    else { n += base - (rook & plan.escape).popcount() }
+    if pin && diag { n += full_reply(p,a,b,'b') }
+    else if bishop & king != 0 { n += checked_replies(p,plan,from,b,bishop,false) }
+    else { n += base - (bishop & plan.escape).popcount() }
+    if pin { n += full_reply(p,a,b,'q') }
+    else if (rook | bishop) & king != 0 { n += checked_replies(p,plan,from,b,rook | bishop,false) }
+    else { n += base - ((rook | bishop) & plan.escape).popcount() }
+    n
+}
+
+// Remove the piece once and reuse the resulting king escapes across
+// its destinations. Only the arriving piece can take away those escapes.
+@inline(never)
+@overflow(wrap)
+priv fn lifted(p: Board, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+    let from = 1u64 << i
+    let ours = p.us ^ from
+    let k = p.other
+    let king = 1u64 << k
+    let occ = (ours | p.enemy) ^ king
+    let danger = advance(sideways(p.pawns & ours),p.white)
+    if p.knights & ours != 0 { danger = danger | horses(p.knights & ours) }
+    let must = plan.sensitive_to
+    if i != p.king { danger = danger | KINGS[p.king] }
+    else { must = must | (from << 2) | (from >> 2) }
+    if from & p.orthogonal != 0 { must = must | plan.critical_rook }
+    if from & p.diagonal != 0 { must = must | plan.critical_bishop }
+    let orth = ours & p.orthogonal
+    let diag = ours & p.diagonal
+    while orth != 0 {
+        danger = danger | rook_attacks(orth.trailing_zeros(),occ)
+        orth = orth.clear_lowest()
+    }
+    while diag != 0 {
+        danger = danger | bishop_attacks(diag.trailing_zeros(),occ)
+        diag = diag.clear_lowest()
+    }
+    let safe = plan.zone & (BOARD ^ danger)
+    let q = plan.clone()
+    q.escape = safe & KINGS[k]
+    q.castles = safe & (BOARD ^ (KINGS[k] | king)) & sideways(safe & sideways(king))
+    q.king_and_pinned = plan.king_and_pinned - plan.escape.popcount() - plan.castles.popcount() + q.escape.popcount() + q.castles.popcount()
+    if plan.pinners & from != 0 {
+        // The only pin disappears unless we land on its line. Recount
+        // moves on that line in full, including retreats behind the origin.
+        must = must | through(k,from)
+        q.king_and_pinned = q.escape.popcount() + q.castles.popcount()
+        q.pinned = 0
+        // Invalidate only the released piece's mobility. Pawns are
+        // counted from scratch and knights ignore intervening pieces.
+        let released = plan.pinned
+        if released & p.orthogonal != 0 { q.orthogonal_reach = BOARD }
+        if released & p.diagonal != 0 { q.diagonal_reach = BOARD }
+        if released & p.knights != 0 { q.mobility += (KNIGHTS[released.trailing_zeros()] & (BOARD ^ p.enemy)).popcount() }
+    }
+    let fresh = targets & must
+    let todo = targets ^ fresh
+    let n: u64 = 0
+    while todo != 0 {
+        n += threat_reply(p,q,from,todo.trailing_zeros())
+        todo = todo.clear_lowest()
+    }
+    while fresh != 0 {
+        n += full_reply(p,i,fresh.trailing_zeros(),0)
+        fresh = fresh.clear_lowest()
+    }
+    n
+}

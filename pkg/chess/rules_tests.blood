@@ -1,0 +1,86 @@
+namespace chess
+
+test "initial FEN" {
+    assert parse("startpos")?.fen() == START
+}
+
+test "reject impossible FEN" {
+    for s in ["8/8/8/8/8/8/8/8 w - - 0 1","8/8/8/8/8/8/7k/7K b - - 0 1","8/8/8/6k1/8/8/8/7K b k - 0 1"] {
+        assert (try parse(s)).is_err()
+    }
+}
+
+test "sliding attacks include the first blocker in both directions" {
+    // Enumerate every subset of each line and compare with a square walk.
+    for i in 0..64 {
+        for d in 0..4 {
+            let line = [RANKS[i],FILES[i],FALLING[i],RISING[i]][d]
+            let occupied = line
+            loop {
+                let expected: u64 = 0
+                for j in 0..2 {
+                    let delta = RAYS[2*d+j]
+                    let s = step(square(i),delta)
+                    while inside(s) {
+                        let bit = 1u64 << index(s)
+                        expected = expected | bit
+                        if bit & occupied != 0 { break }
+                        s = step(s,delta)
+                    }
+                }
+                let attacks = if d < 2 { rook_attacks(i,occupied) } else { bishop_attacks(i,occupied) }
+                assert attacks & line == expected
+                if occupied == 0 { break }
+                occupied = (occupied-1) & line
+            }
+        }
+    }
+}
+
+test "incremental piece masks match FEN after special moves and captures" {
+    for fen in [
+        START,
+        "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+        "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+        "k7/8/8/2PpP3/4K3/8/8/8 w - d6 0 2",
+        "4k2r/6P1/8/8/8/8/8/K7 w - - 0 1",
+        "7k/8/8/8/8/8/1p6/R3K3 b - - 0 1",
+    ] {
+        let p = parse(fen)?
+        let moves = p.legal()
+        assert p.legal_count() == moves.len()
+        for m in moves {
+            let q = p.after(m)
+            assert q == parse(q.fen())?
+        }
+    }
+}
+
+test "native slider tables match compact spans with blockers on both lines" {
+    for i in 0..64 {
+        for straight in [true,false] {
+            let mask = if straight { ROOK_INDEX[i].mask } else { BISHOP_INDEX[i].mask }
+            let occupied = mask
+            loop {
+                if straight { assert rook_attacks(i,occupied) == rook_span(i,occupied) }
+                else { assert bishop_attacks(i,occupied) == bishop_span(i,occupied) }
+                if occupied == 0 { break }
+                occupied = (occupied-1) & mask
+            }
+        }
+    }
+}
+
+test "grouped replies match legal lists after pins, king threats and rook moves" {
+    for fen in [
+        "r3k2r/ppq1bpp1/2p2nn1/7p/3p3P/2P2NP1/PP2QPB1/R1B1K2R w KQkq - 0 17",
+        "1r1b4/r4p1k/5Pbp/pBpNp3/2P1P1K1/3P4/R7/5R2 b - - 2 40",
+        "5r2/p1k3p1/2p3p1/3pP3/3n2rP/P3P2R/2P5/KR6 w - - 0 38",
+        "8/R7/2p5/2kpP3/7P/P7/2r2r2/KR6 w - - 7 47",
+    ] {
+        let p = parse(fen)?
+        let expected: u64 = 0
+        for m in p.legal() { expected += p.after(m).legal().len() }
+        assert p.perft(2) == expected
+    }
+}

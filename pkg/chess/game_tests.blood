@@ -1,0 +1,260 @@
+namespace chess
+
+test "tree round trips annotations and nested lines" {
+    let g = import_pgn("[Event \"Club\"]\n1.e4! e5 (1...c5 {Sicilian [%cal Gc7c5][%csl Rd4]} 2.Nf3 (2.d4 $$5)) 2.Nf3 *")?
+    assert g.nodes.len() == 7
+    assert g.nodes[3].marks.len() == 2
+    assert g.nodes[5].glyph == "!?"
+    g.cursor = 5
+    assert std.text.join(g.path(5)," ") == "e2e4 c7c5 d2d4"
+    g.promote()
+    let h = import_pgn(g.pgn())?
+    assert h.nodes[2].san == "c5"
+    assert h.nodes[2].note == "Sicilian"
+    assert h.nodes[2].marks.len() == 2
+    assert h.nodes[h.nodes[2].children[0]].san == "d4"
+    assert h.nodes.len() == 7
+    g.detach(3)
+    assert g.cursor == 1
+    assert !g.pgn().contains("Sicilian")
+    assert (try import_pgn("1.e4 e5 (1...c6 2.Bh6)")).is_err()
+}
+
+test "checkmate, castling, promotion, en passant and repetition" {
+    let g = import_pgn("1.f3 e5 2.g4 Qh4#")?
+    g.cursor = 4
+    assert g.status() == "Checkmate"
+    let castle = import_pgn("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.O-O")?
+    assert castle.nodes[7].pos.cells[26] == 'R'
+    let ep = import_pgn("1.e4 h6 2.e5 d5 3.exd6")?
+    assert ep.nodes[5].pos.cells[64] == 0
+    let promo = parse("7k/1P6/8/8/8/8/8/K7 w - - 0 1")?
+    assert promo.legal().len() == 7
+    assert promo.san(promo.find("b7b8n")?) == "b8=N"
+    let r = import_pgn("1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 Ng8")?
+    r.cursor = 8
+    assert r.status().contains("repetition")
+    assert (try parse("8/8/8/8/8/8/8/8 w - - 0 1")).is_err()
+}
+
+test "pinned en passant and castling through check" {
+    let ep = parse("k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 2")?
+    assert ep.effective_ep() == 0
+    assert (try ep.find("e5d6")).is_err()
+    let castle = parse("k4r2/8/8/8/8/8/8/4K2R w K - 0 1")?
+    assert (try castle.find("e1g1")).is_err()
+}
+
+test "draw categories and mate precedence" {
+    let p = parse("7k/8/8/8/8/8/6R1/7K w - - 100 52")?
+    assert p.status(1) == "Draw claim · 50 moves"
+    assert p.status(5) == "Draw · fivefold repetition"
+    p.half = 150
+    assert p.status(1) == "Draw · 75 moves"
+    assert !p.legal().is_empty()
+    assert parse("7k/6Q1/5K2/8/8/8/8/8 b - - 150 80")?.status(1) == "Checkmate"
+    assert parse("7k/5Q2/6K1/8/8/8/8/8 b - - 1 1")?.status(1) == "Stalemate"
+    assert parse("7k/8/8/p1p1p1p1/P1P1P1P1/8/8/7K w - - 0 1")?.status(1) == "Draw · dead position"
+    assert parse("7k/8/8/p1p1p3/P1P1P3/8/8/7K w - - 0 1")?.status(1) == "White to move"
+}
+
+test "black to move setup, SAN disambiguation and promotion check" {
+    let g = Game.new(parse("7k/8/8/8/8/8/1p6/7K b - - 0 28")?)
+    g.play(g.pos().find("b2b1q")?)?
+    assert g.pgn().contains("28... b1=Q+")
+    assert import_pgn(g.pgn())?.nodes[1].pos.fen() == g.pos().fen()
+    let p = parse("7k/8/8/8/8/8/8/1N2KN2 w - - 0 1")?
+    assert p.san(p.find("b1d2")?) == "Nbd2"
+    assert (try p.read_san("Nd2")).is_err()
+}
+
+test "introductory variation comments remain on the alternative" {
+    let g = import_pgn("{Start} 1.e4 ({Try this} 1.d4 {[%clk 0:05:00]}) *")?
+    assert g.nodes[0].note == "Start"
+    assert g.nodes[2].intro == "Try this"
+    assert g.nodes[2].note == "[%clk 0:05:00]"
+    assert import_pgn(g.pgn())?.nodes[2].intro == "Try this"
+    g.cursor = 2
+    g.promote()
+    let h = import_pgn(g.pgn())?
+    assert h.nodes[1].note == "Try this [%clk 0:05:00]"
+    assert (try import_pgn("1.e4 ()")).is_err()
+}
+
+test "validate PGN results before replacing a game" {
+    assert (try import_pgn("[Result \"garbage\"] 1.e4 *")).is_err()
+    assert (try import_pgn("[Result \"1-0\"] 1.e4 0-1")).is_err()
+    assert (try import_pgn("[Result \"garbage\"] [Result \"*\"] 1.e4 *")).is_err()
+    assert import_pgn("[Result \"1-0\"] 1.e4 1-0")?.result == "1-0"
+    assert import_pgn("1.e4 0-1")?.result == "0-1"
+}
+
+test "multiple move annotations stay separate on export and reimport" {
+    let g = import_pgn("1.e4 $$14 $$1 e5 $$1 $$2 2.Nf3!? $$15 *")?
+    let text = g.pgn()
+    assert text.contains("e4 $$14 $$1")
+    assert text.contains("e5! $$2")
+    assert text.contains("Nf3!? $$15")
+    assert import_pgn(text)?.pgn() == text
+}
+
+test "repeated sibling moves keep independent comments and continuations" {
+    let g = import_pgn("1.e4 {A} (1.e4 {B} c5 (1...e6)) e5 *")?
+    let h = import_pgn(g.pgn())?
+    assert h.nodes[0].children.len() == 2
+    let a = h.nodes[0].children[0]
+    let b = h.nodes[0].children[1]
+    assert h.nodes[a].note == "A" && h.nodes[b].note == "B"
+    assert h.nodes[h.nodes[a].children[0]].san == "e5"
+    assert h.nodes[h.nodes[b].children[0]].san == "c5"
+    assert h.nodes[h.nodes[b].children[1]].san == "e6"
+    h.play(h.pos().find("e2e4")?)?
+    assert h.cursor == a && h.nodes[0].children.len() == 2
+}
+
+test "forced capture leaves only bare kings but other escapes keep play alive" {
+    let p = parse("7k/8/8/8/8/8/6q1/7K w - - 0 1")?
+    assert p.status(1) == "Draw · dead position"
+    assert p.legal().len() == 1
+    assert p.find("h1g2")?.uci() == "h1g2"
+    assert parse("7k/8/8/8/8/8/6r1/7K w - - 0 1")?.status(1) == "Draw · dead position"
+    assert parse("7k/8/8/8/8/8/7r/7K w - - 0 1")?.status(1) == "Check"
+}
+
+test "the move budget covers all variations, allows replay and frees deleted moves" {
+    let moves = "1.e4 "
+    for i in 1..MAX_MOVES { moves.push("(1.d4) ") }
+    let g = import_pgn(moves)?
+    let e4 = g.pos().find("e2e4")?
+    let c4 = g.pos().find("c2c4")?
+    g.play(e4)?
+    assert g.cursor == 1
+    assert (try g.play(g.pos().find("e7e5")?)).is_err()
+    assert g.cursor == 1
+    g.cursor = 0
+    assert (try g.play(c4)).is_err()
+    g.detach(2)
+    g.play(c4)?
+    assert g.nodes[g.cursor].san == "c4"
+    assert import_pgn(g.pgn())?.nodes.len() == MAX_MOVES+1
+}
+
+test "forced king cycle is dead even before repetition, but forced mate is live" {
+    // Shakmaty tricky.perft, prison. Only Kh1 Ka8 Kh2 Ka7 is possible.
+    let prison = parse("2b5/kpPp4/1p1P4/1P6/6p1/4p1P1/4PpPK/5B2 w - - 0 1")?
+    assert prison.status(1) == "Draw · dead position"
+    assert prison.legal().len() == 1
+    let live = parse("7k/8/6K1/8/8/8/8/R7 b - - 0 1")?
+    assert live.legal().len() == 1
+    assert live.status(1) == "Black to move"
+}
+
+test "king safety under pins, en passant discoveries and double check" {
+    let rook = parse("4r2k/8/8/8/8/8/4R3/4K3 w - - 0 1")?
+    assert (try rook.find("e2d2")).is_err()
+    assert (try rook.find("e2e8")).is_ok()
+    let bishop = parse("7k/8/8/8/7b/8/5N2/4K3 w - - 0 1")?
+    assert (try bishop.find("f2e4")).is_err()
+    let ep = parse("7k/8/8/r4pPK/8/8/8/8 w - f6 0 1")?
+    assert (try ep.find("g5f6")).is_err()
+    let double = parse("4r2k/8/8/8/1b6/8/5N2/4K3 w - - 0 1")?
+    for m in double.legal() { assert m.src == double.wk }
+}
+
+test "replay matches exact UCI coordinates and promotion suffixes" {
+    let p = parse("startpos")?
+    for bad in ["e2e4q","e2e4\0","E2e4","i1a2","e0e4","d2d9","e2é","e2e5"] {
+        assert (try p.find(bad)).is_err()
+    }
+    let promotion = parse("7k/1P6/8/8/8/8/8/K7 w - - 0 1")?
+    for bad in ["b7b8","b7b8K","b7b8Q","b7b8p"] { assert (try promotion.find(bad)).is_err() }
+    assert promotion.find("b7b8n")?.promotion == 'n'
+}
+
+test "long coordinate notation, figurines and alternate castling export standard SAN" {
+    let g = import_pgn("1.e2-e4 e7e5 2.♘g1-f3 ♞c6 3.♗c4 Nf6 4.0–0 Bf8-c5 5.d3 o-o *")?
+    assert g.pgn() == "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. O-O Bc5 5. d3 O-O *"
+    let promo = parse("7k/1P6/8/8/8/8/8/K7 w - - 0 1")?
+    for token in ["b8Q+","b7b8q","b7-b8=Q","b8=♕+"] {
+        assert promo.read_san(token)?.uci() == "b7b8q"
+    }
+    for bad in ["b8Q#","b7xb8Q","Nb7b8q","b7b8","b8K","b7-b8Q#"] {
+        assert (try promo.read_san(bad)).is_err()
+    }
+    let amb = parse("7k/8/8/8/8/8/8/1N2KN2 w - - 0 1")?
+    assert (try amb.read_san("Nd2")).is_err()
+    assert amb.read_san("Nb1d2")?.uci() == "b1d2"
+    assert (try parse("startpos")?.read_san("e2xe4")).is_err()
+}
+
+test "clipboard PGN handles BOM, escape lines, comments and adjacent results" {
+    let source = "﻿% database note\r\n[Event \"Café ♔\"]\r\n; preface\r\n[Result \"½-½\"]\r\n1. e4 {[%clk 0:05:00] ☕} e5\r% ignore this\r2. Nf3 Nc6 ½–½"
+    let g = import_pgn(source)?
+    assert g.result == "1/2-1/2"
+    assert g.nodes[0].note == "preface"
+    assert g.nodes[1].note == "[%clk 0:05:00] ☕"
+    assert g.nodes.len() == 5
+    let normalized = g.pgn()
+    assert normalized.contains("Café ♔")
+    assert !normalized.contains("ignore this")
+    assert import_pgn(normalized)?.pgn() == normalized
+    assert import_pgn("1.e4 e5*")?.nodes.len() == 3
+    assert import_pgn("1 e4 1…c5 2 Nf3*")?.nodes.len() == 4
+    assert (try import_pgn("1.e4 * 1.d4 *")).is_err()
+}
+
+test "setup headers and nonstandard variants are validated" {
+    let g = import_pgn("[Variant \"From Position\"] [FEN \"7k/8/8/8/8/8/1p6/7K b - -\"] 1...b1Q+ *")?
+    assert g.nodes[1].san == "b1=Q+"
+    assert (try import_pgn("[Variant \"Atomic\"] 1.e4 *")).is_err()
+    assert (try import_pgn("[SetUp \"2\"] 1.e4 *")).is_err()
+    assert (try import_pgn("[FEN \"startpos\"] [FEN \"startpos\"] *")).is_err()
+    assert (try import_pgn("[Event \"A\"] [Event \"B\"] *")).is_err()
+}
+
+test "en passant markers must describe the preceding capture" {
+    let g = import_pgn("1.e4 a6 2.e5 d5 3.exd6 e.p. ! {[%cal Od5d6] [%eval +0.3]} *")?
+    assert g.nodes[5].glyph == "!"
+    assert g.nodes[5].note == "[%eval +0.3]"
+    assert g.nodes[5].marks[0] == "Od5d6"
+    assert import_pgn("1.e4 a6 2.e5 d5 3.exd6e.p.*")?.nodes[5].san == "exd6"
+    assert (try import_pgn("1.e4 d5 2.exd5 e.p. *")).is_err()
+    assert (try import_pgn("1.e4 e5 ( ! 1...c5) *")).is_err()
+    assert (try import_pgn("! 1.e4 *")).is_err()
+}
+
+test "parenthesized promotion and attached annotations do not consume variations" {
+    let g = import_pgn("[FEN \"7k/1P6/8/8/8/8/8/K7 w - - 0 1\"] 1.b8(Q)+! (1.b8(N)) *")?
+    assert g.nodes[1].san == "b8=Q+"
+    assert g.nodes[2].san == "b8=N"
+    assert g.nodes[1].glyph == "!"
+    assert import_pgn(g.pgn())?.pgn() == g.pgn()
+}
+
+test "notation lookup agrees with generated moves for every target" {
+    for fen in [START,"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 2","7k/1P6/8/8/8/8/8/K7 w - - 0 1",
+        "7k/8/8/r4pPK/8/8/8/8 w - f6 0 1","r3k2r/8/8/8/2b5/8/8/R3K2R w KQkq - 0 1"] {
+        let p = parse(fen)?
+        let moves = p.legal()
+        for m in moves {
+            assert p.find(m.uci())? == m
+            assert p.read_san(p.san(m))? == m
+        }
+        for i in 0..64 {
+            let a = square(i)
+            if !own(p.cells[a],p.white) { continue }
+            for j in 0..64 {
+                let m = Move { src: a, dst: square(j) }
+                assert (try p.find(m.uci())).is_ok() == moves.contains(m)
+            }
+        }
+    }
+}
+
+test "kings cannot castle through short king notation" {
+    let p = parse("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")?
+    assert (try p.read_san("Kg1")).is_err()
+    assert p.read_san("O-O")?.uci() == "e1g1"
+    assert p.read_san("e1c1")?.uci() == "e1c1"
+}

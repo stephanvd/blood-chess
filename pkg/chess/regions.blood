@@ -1,0 +1,237 @@
+namespace chess
+
+// a1 is the low bit. Each plane is an overestimate of all future locations
+// for a role, including pieces that may already have been captured.
+@derive(Copy)
+priv struct Region {
+    pawn: u64 = 0
+    knight: u64 = 0
+    bishop: u64 = 0
+    rook: u64 = 0
+    queen: u64 = 0
+    king: u64 = 0
+    fixed: u64 = 0
+}
+
+priv fn Region.place(mut r: Region, c: u8, bit: u64) {
+    r.fixed = r.fixed | bit
+    match std.text.ascii_lower(c) {
+        'p' => r.pawn = r.pawn | bit,
+        'n' => r.knight = r.knight | bit,
+        'b' => r.bishop = r.bishop | bit,
+        'r' => r.rook = r.rook | bit,
+        'q' => r.queen = r.queen | bit,
+        _ => r.king = r.king | bit,
+    }
+}
+
+// A king leaving a ray can give discovered check even if the opposing
+// side would otherwise have no reply. Only guaranteed blockers stop it.
+priv fn discovery(kings: u64, from: u64, r: Region, fixed: u64) -> bool {
+    let todo = kings
+    while todo != 0 {
+        let k = square(todo.trailing_zeros())
+        todo = todo & (todo-1)
+        for i in 0..8 {
+            let sliders = r.queen | (if i < 4 { r.rook } else { r.bishop })
+            if sliders == 0 { continue }
+            let s = step(k,RAYS[i])
+            let possible = false
+            while inside(s) {
+                let b = 1u64 << index(s)
+                if possible && sliders & b != 0 { return true }
+                if fixed & b != 0 { break }
+                if from & b != 0 { possible = true }
+                s = step(s,RAYS[i])
+            }
+        }
+    }
+    false
+}
+
+// A king move must leave the other side a reply or give check to
+// contribute to a path to mate. Consider only an opponent whose entire
+// army consists of locked pawns. A capture on the king's destination
+// cannot open a pawn push because the king now occupies that square.
+priv fn king_targets(r: Region, enemy: Region, white: bool, targets: u64) -> u64 {
+    if targets == 0 || (enemy.knight | enemy.rook | enemy.bishop | enemy.queen) != 0 { return targets }
+    if enemy.pawn & enemy.fixed != enemy.pawn || enemy.king.popcount() > 9 { return targets }
+    let fixed = r.fixed & (BOARD ^ r.king)
+    if advance(enemy.pawn,!white) & (BOARD ^ (fixed | enemy.pawn)) != 0 { return targets }
+    let material = r.pawn | r.knight | r.bishop | r.rook | r.queen
+    if sideways(advance(enemy.pawn,!white)) & material != 0 { return targets }
+    let guarded = sideways(advance(r.pawn & fixed,white)) | horses(r.knight & fixed) |
+        straight((r.rook | r.queen) & fixed) | diagonal((r.bishop | r.queen) & fixed)
+    let choices = targets
+    let blocked: u64 = 0
+    while choices != 0 {
+        let t = 1u64 << choices.trailing_zeros()
+        choices = choices & (choices-1)
+        let allowed = BOARD ^ (t | adjacent(t))
+        let kings = enemy.king & allowed
+        let replies = adjacent(kings) & allowed & (BOARD ^ (enemy.pawn | guarded))
+        if replies != 0 { continue }
+        if discovery(kings,adjacent(t) & r.king,r,fixed | enemy.pawn) { continue }
+        blocked = blocked | t
+    }
+    targets & (BOARD ^ blocked)
+}
+
+// Mark a blocker as removable if it can move or be captured. For sliders,
+// relaxing one step at a time also covers every longer unobstructed ray.
+// Only fixed defenders (and only adjacent rays) can rule out a king move.
+priv fn expand(mut r: Region, mut enemy: Region, white: bool, hold: u64, fence: u64) -> bool {
+    let targets = enemy.pawn | enemy.knight | enemy.bishop | enemy.rook | enemy.queen
+    let guards = sideways(advance(enemy.pawn & enemy.fixed,!white)) | horses(enemy.knight & enemy.fixed) |
+        straight((enemy.rook | enemy.queen | enemy.king) & enemy.fixed) |
+        diagonal((enemy.bishop | enemy.queen | enemy.king) & enemy.fixed)
+    let free = BOARD ^ (r.fixed | (enemy.fixed & enemy.king))
+    let safe = free & (BOARD ^ guards)
+    let empty = free & (BOARD ^ (enemy.fixed | fence))
+    let strike = sideways(advance(r.pawn,white))
+    let d = diagonal(r.bishop | r.queen)
+    let s = straight(r.rook | r.queen)
+    let jump = horses(r.knight)
+    let push = (advance(r.pawn,white) & empty) | (strike & targets)
+    if push & 0xff000000000000ff != 0 { return false }
+    let king = king_targets(r,enemy,white,adjacent(r.king) & safe)
+    let movable = (r.pawn & advance(empty | sideways(targets),!white)) |
+        ((r.bishop | r.queen) & diagonal(free)) | ((r.rook | r.queen) & straight(free)) |
+        (r.knight & horses(free)) | (r.king & adjacent(king))
+    r.fixed = r.fixed & (BOARD ^ movable)
+    enemy.fixed = enemy.fixed & ((BOARD ^ (strike | d | s | jump | king)) | hold)
+    r.pawn = r.pawn | push
+    r.knight = r.knight | (jump & free)
+    r.bishop = r.bishop | (diagonal(r.bishop) & free)
+    r.rook = r.rook | (straight(r.rook) & free)
+    r.queen = r.queen | ((straight(r.queen) | diagonal(r.queen)) & free)
+    r.king = r.king | king
+    true
+}
+
+priv fn Region.measure(r: Region) -> u64 {
+    r.pawn.popcount() + r.knight.popcount() + r.bishop.popcount() + r.rook.popcount() +
+        r.queen.popcount() + r.king.popcount() + (64-r.fixed.popcount())
+}
+
+// Only bishops in the same connected set of reachable squares can
+// stand in one another's place. Count each available bishop once.
+priv fn enough_bishops(needed: u64, possible: u64, initial: u64) -> bool {
+    if needed & (BOARD ^ possible) != 0 { return false }
+    let area = needed
+    loop {
+        let next = area | (diagonal(area) & possible)
+        if next == area { return needed.popcount() <= (initial & area).popcount() }
+        area = next
+    }
+}
+
+// Even when check is possible, a king can always escape if it has a
+// neighboring square beyond every potential attack and friendly blocker.
+// One opposing king must be able to cover all such flights simultaneously.
+priv fn can_trap(r: Region, enemy: Region, white: bool, defenders: u64) -> bool {
+    let blockers = (r.fixed | enemy.fixed) & (BOARD ^ enemy.king)
+    let rays = r.rook | r.queen
+    let diagonals = r.bishop | r.queen
+    for i in 0..6 {
+        let next = rays | (straight(rays) & (BOARD ^ blockers))
+        let more = diagonals | (diagonal(diagonals) & (BOARD ^ blockers))
+        if next == rays && more == diagonals { break }
+        rays = next
+        diagonals = more
+    }
+    let pieces = horses(r.knight) | straight(rays) | diagonal(diagonals)
+    let attacks = sideways(advance(r.pawn,white)) | pieces
+    let occupied = enemy.pawn | enemy.knight | enemy.rook | enemy.queen
+    let checked = enemy.king & attacks
+    while checked != 0 {
+        let square = 1u64 << checked.trailing_zeros()
+        checked = checked & (checked-1)
+        let flights = adjacent(square) & (BOARD ^ (occupied | attacks))
+        let kings = r.king & (BOARD ^ (square | adjacent(square)))
+        // If only a pawn can check, its own square cannot simultaneously
+        // hold a friendly blocker. An undefended checker can be taken.
+        if square & pieces == 0 {
+            let origins = sideways(advance(square,!white)) & r.pawn
+            if origins & (attacks | adjacent(kings)) == 0 { continue }
+        }
+        while kings != 0 {
+            let other = 1u64 << kings.trailing_zeros()
+            kings = kings & (kings-1)
+            let needed = flights & (BOARD ^ adjacent(other))
+            if needed == 0 || enough_bishops(needed,enemy.bishop,defenders) { return true }
+        }
+    }
+    false
+}
+
+@derive(Copy)
+priv enum Constraint { None, WhitePawns, BlackPawns, BoxedRook(u64) }
+
+priv fn frozen(p: Position) -> bool {
+    if p.rights != 0 || p.effective_ep() != 0 { return false }
+    let w = Region {}
+    let b = Region {}
+    for i in 0..64 {
+        let c = p.cells[square(i)]
+        if c == 0 { continue }
+        if std.text.is_ascii_upper(c) { w.place(c,1u64 << i) }
+        else { b.place(c,1u64 << i) }
+    }
+    if sealed(w,b,.None) { return true }
+    // A pawn that can neither leave its file nor be captured remains
+    // a barrier even as it advances. Verify that assumption at closure.
+    if w.pawn != 0 && b.pawn != 0 && (w.rook | b.rook | w.queen | b.queen | w.knight | b.knight) == 0 {
+        if sealed(w,b,.WhitePawns) || sealed(w,b,.BlackPawns) { return true }
+        if fortress(w,b) { return true }
+    }
+    // A boxed rook may be taken without ever moving. Treat the time
+    // before and after the capture separately so that the rook cannot
+    // use a route that only its own disappearance would open.
+    let boxed = (w.rook & (BOARD ^ straight(BOARD ^ w.fixed))) |
+        (b.rook & (BOARD ^ straight(BOARD ^ b.fixed)))
+    while boxed != 0 {
+        if sealed(w,b,.BoxedRook(1u64 << boxed.trailing_zeros())) { return true }
+        boxed = boxed & (boxed-1)
+    }
+    false
+}
+
+priv fn stays_on_file(r: Region, enemy: Region, white: bool) -> bool {
+    // Neither side may change files. Only the pawns we rely on as
+    // barriers must also be out of reach of every opposing piece.
+    let attacks = sideways(advance(r.pawn,white))
+    let replies = sideways(advance(enemy.pawn,!white))
+    attacks & (enemy.pawn | enemy.bishop) == 0 && replies & (r.pawn | r.bishop) == 0 &&
+        r.pawn & (enemy.bishop | enemy.king) == 0
+}
+
+priv fn sealed(w: Region, b: Region, constraint: Constraint) -> bool {
+    let white = w
+    let black = b
+    let keep = match constraint { .BoxedRook(bit) => bit, _ => 0u64 }
+    let wp = if constraint is .WhitePawns { w.pawn } else { 0u64 }
+    let bp = if constraint is .BlackPawns { b.pawn } else { 0u64 }
+    // A future double push and e.p. are covered by two single pushes
+    // and a normal capture on the intermediate square. Any possible
+    // promotion stops this proof before we analyze the king escapes.
+    let before = white.measure() + black.measure()
+    loop {
+        if !expand(mut white,mut black,true,keep,bp) || !expand(mut black,mut white,false,keep,wp) { return false }
+        let after = white.measure() + black.measure()
+        if before != after { before = after; continue }
+        if wp != 0 && !stays_on_file(white,black,true) { return false }
+        if bp != 0 && !stays_on_file(black,white,false) { return false }
+        if can_trap(white,black,true,b.bishop) || can_trap(black,white,false,w.bishop) { return false }
+        if keep == 0 { return true }
+        // Every possible capturer has already been allowed onto the
+        // rook square. Keep those locations and remove only the rook.
+        if (white.fixed | black.fixed) & keep == 0 { return false }
+        if white.fixed & keep != 0 { white.rook = white.rook & (BOARD ^ keep) }
+        else { black.rook = black.rook & (BOARD ^ keep) }
+        white.fixed = white.fixed & (BOARD ^ keep)
+        black.fixed = black.fixed & (BOARD ^ keep)
+        keep = 0
+        before = white.measure() + black.measure()
+    }
+}

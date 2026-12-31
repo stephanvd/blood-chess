@@ -1,0 +1,163 @@
+namespace browser_perft
+
+priv fn fixture(position: u32) -> str {
+    match position {
+        0 => chess.START,
+        1 => "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        2 => "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        3 => "r2q1rk1/pP1p2pp/Q4n2/bbp1p3/Np6/1B3NBn/pPPP1PPP/R3K2R b KQ - 0 1",
+        4 => "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+        5 => "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+        6 => "rnbqkbnr/p3pppp/2p5/1pPp4/3P4/8/PP2PPPP/RNBQKBNR w KQkq b6 0 4",
+        7 => "R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1",
+        _ => "",
+    }
+}
+
+@export("count")
+pub fn count(position: u32, depth: u32) -> u64 {
+    let .Ok(p) = try chess.parse(fixture(position)) else { return 0 }
+    p.perft(depth.to_u64())
+}
+
+test "initial perft" {
+    assert count(0,1) == 20
+    assert count(0,2) == 400
+    assert count(0,3) == 8902
+}
+
+test "Kiwipete castling and en passant perft" {
+    assert count(1,1) == 48
+    assert count(1,2) == 2039
+    assert count(2,3) == 2812
+}
+
+// Standard positions and depths used by chess.js, plus Shakmaty's max-legals.
+test "standard move generation reference counts" {
+    assert count(0,4) == 197281
+    assert count(1,3) == 97862
+    assert count(2,4) == 43238
+    assert count(3,4) == 422333
+    assert count(4,3) == 62379
+    assert count(5,3) == 89890
+    assert count(6,3) == 23509
+    assert count(7,1) == 218
+    assert count(7,3) == 19073
+}
+
+// Native test driver. Each input record is a depth and a six-field FEN.
+// Time only the work inside the process, excluding stdin and stdout.
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let verify = !args.is_empty() && args[0] == "--verify"
+        let parallel = !args.is_empty() && args[0] == "--parallel"
+        let cached = !args.is_empty() && args[0] == "--cached"
+        if !args.is_empty() && !verify && !parallel && !cached {
+            for i in 0..8 { std.sys.Stdio.write_out("${fixture(i.to_u32())}\n")? }
+            return
+        }
+        let input = std.sys.Stdio.read_all_bytes(8388608)?.to_str()?
+        for line in input.lines() {
+            if line.is_empty() { continue }
+            let split = line.find(" ") ?? 0
+            let depth = std.num.parse_u64(line[0..split]) ?? 99
+            if depth > 32 { fail std.Malformed { at: 0 } }
+            let start = std.perf.now_ns()
+            let .Ok(p) = try chess.parse(line[split+1..line.len()]) else {
+                std.sys.Stdio.write_out("invalid FEN\n")?
+                continue
+            }
+            if verify && depth == 1 { verify_notation(p)? }
+            let n = if parallel {
+                provide { std.tasks.PoolTasks } { p.perft_parallel(depth) }
+            } else if cached { p.perft_cached(depth) } else { p.perft(depth) }
+            let ns = std.perf.now_ns() - start
+            std.sys.Stdio.write_out("$n $ns\n")?
+        }
+    }
+}
+
+// Exercise the application's full transition and move list at every ply.
+// Keep this independent of the compact traversal, including at the leaves.
+priv fn listed_lines(p: chess.Position, depth: u64) -> u64 {
+    let moves = p.legal()
+    if depth == 1 { return moves.len() }
+    let n: u64 = 0
+    for m in moves { n += listed_lines(p.after(m),depth-1) }
+    n
+}
+
+test "direct traversal agrees with full positions and move lists" {
+    for i in 0..8 {
+        let p = chess.parse(fixture(i.to_u32()))?
+        assert p.perft(0) == 1
+        assert p.perft(3) == listed_lines(p,3)
+    }
+}
+
+test "two-ply replies handle changed castling paths, pins and rook endings" {
+    for fen in [
+        // Moving the bishop off b8 can enable Black's queenside castle.
+        "rB2kbnr/pb6/1p3q2/5p1P/PpPp4/1Q5N/3PPP1P/RN2KB1R w KQkq - 0 1",
+        "4k3/4r3/8/8/8/8/8/4R1K1 w - - 0 1",
+        "4k3/3p4/2B5/8/8/8/8/6K1 w - - 0 1",
+        "7k/8/8/8/3p4/8/4P3/K7 w - - 0 1",
+        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        "7k/1P6/8/8/8/8/6p1/K7 w - - 0 1",
+    ] {
+        let p = chess.parse(fen)?
+        assert p.perft(2) == listed_lines(p,2)
+    }
+}
+
+test "promotion can pin a rook along the vacated file" {
+    let p = chess.parse("8/4K1PQ/4P3/8/6r1/8/8/6k1 w - - 1 39")?
+    assert listed_lines(p,2) == 316
+    assert p.perft(2) == 316
+}
+
+test "parallel traversal agrees on shallow, wide, forced and terminal positions" {
+    provide { std.tasks.PoolTasks } {
+        let start = chess.parse(chess.START)?
+        assert start.perft_parallel(0) == 1
+        assert start.perft_parallel(3) == 8902
+        assert start.perft_parallel(4) == 197281
+        assert start.perft_parallel(5) == 4865609
+        for fen in [
+            fixture(1), fixture(2), fixture(3), fixture(6),
+            "k7/8/1K6/8/8/8/8/8 b - - 0 1",
+            "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
+            "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1",
+        ] {
+            let p = chess.parse(fen)?
+            assert p.perft_parallel(4) == p.perft(4)
+        }
+    }
+}
+
+test "quiet rook moves change pawn captures, promotions and double pushes" {
+    for fen in [
+        "7k/3p4/8/8/1R6/8/2p5/7K w - - 0 1",
+        "7k/5P2/8/6r1/8/8/4P3/K7 b - - 0 1",
+    ] {
+        let p = chess.parse(fen)?
+        assert p.perft(2) == listed_lines(p,2)
+    }
+}
+
+test "optional transposition table preserves counts across special moves" {
+    let start = chess.parse(chess.START)?
+    assert start.perft_cached(0) == 1
+    assert start.perft_cached(4) == 197281
+    assert start.perft_cached(5) == 4865609
+    for fen in [
+        "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+        "k7/8/8/2PpP3/4K3/8/8/8 w - d6 0 2",
+        "7k/1P6/8/8/8/8/6p1/K7 w - - 0 1",
+        "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
+    ] {
+        let p = chess.parse(fen)?
+        assert p.perft_cached(5) == p.perft(5)
+    }
+}

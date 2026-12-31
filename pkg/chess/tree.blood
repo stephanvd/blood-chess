@@ -1,0 +1,162 @@
+namespace chess
+
+pub const MAX_MOVES: u64 = 8191
+pub const MAX_PGN_BYTES: u64 = 262144
+
+pub struct Node {
+    pub pos: Position
+    pub parent: u64 = 0
+    pub children: Vec<u64> = []
+    pub san: str = ""
+    pub uci: str = ""
+    pub intro: str = ""
+    pub note: str = ""
+    pub glyph: str = ""
+    pub nags: Vec<str> = []
+    pub marks: Vec<str> = []
+}
+
+pub struct Game {
+    pub nodes: Vec<Node>
+    pub cursor: u64 = 0
+    pub tags: Vec<str> = []
+    pub result: str = "*"
+    pub result_header: bool = true
+}
+
+pub fn Game.new(p: Position) -> Game { Game { nodes: [Node { pos: p.clone() }] } }
+pub fn Game.pos(g: Game) -> Position { g.nodes[g.cursor].pos.clone() }
+
+pub fn Game.play(mut g: Game, m: Move) fails { Error } {
+    let uci = m.uci()
+    let parent = g.cursor
+    for id in g.nodes[parent].children {
+        if g.nodes[id].uci == uci { g.cursor = id; return }
+    }
+    g.append_move(m)?
+    if g.pgn().len() > MAX_PGN_BYTES {
+        let _ = g.nodes.try_remove(g.cursor)
+        let last = g.nodes[parent].children.len()-1
+        let _ = g.nodes[parent].children.try_remove(last)
+        g.cursor = parent
+        fail .Invalid("Move would exceed the 256 KiB PGN limit.")
+    }
+}
+
+// Each move token in a PGN represents a separate annotated occurrence.
+// Interactive play instead follows the first matching continuation above.
+pub fn Game.append_move(mut g: Game, m: Move) fails { Error } {
+    // Detached nodes retain stable IDs but no longer count against the budget.
+    if g.nodes.len() > MAX_MOVES {
+        let live: u64 = 0
+        for item in g.items() { if item is .Move(_) { live += 1 } }
+        if live >= MAX_MOVES { fail .Invalid("Game exceeds $MAX_MOVES moves") }
+    }
+    let parent = g.cursor
+    let uci = m.uci()
+    let p = g.pos()
+    let child = Node { pos: p.after(m), parent, uci, san: p.san(m) }
+    g.cursor = g.nodes.len()
+    g.nodes[parent].children.push(g.cursor)
+    g.nodes.push(move child)
+}
+
+pub fn Game.path(g: Game, id: u64) -> Vec<str> {
+    let list: Vec<str> = []
+    let i = id
+    while i != 0 {
+        list.push(g.nodes[i].uci.clone())
+        i = g.nodes[i].parent
+    }
+    list.reverse()
+    list
+}
+
+pub fn Game.adjudicate(g: Game) -> Adjudication {
+    let history: Vec<Position> = []
+    let i = g.cursor
+    while i != 0 && g.nodes[i].pos.half > 0 {
+        i = g.nodes[i].parent
+        history.push(g.nodes[i].pos.clone())
+    }
+    g.pos().adjudicate(history)
+}
+
+pub fn Game.status(g: Game) -> str { g.adjudicate().status }
+
+pub fn Game.below(g: Game, node: u64, ancestor: u64) -> bool {
+    let i = node
+    while i > ancestor { i = g.nodes[i].parent }
+    i == ancestor
+}
+
+pub fn Game.promote(mut g: Game) {
+    let i = g.cursor
+    while i != 0 {
+        let p = g.nodes[i].parent
+        for j in 1..g.nodes[p].children.len() {
+            if g.nodes[p].children[j] == i {
+                let k = j
+                while k > 0 {
+                    let prev = g.nodes[p].children[k-1]
+                    g.nodes[p].children[k] = prev
+                    k -= 1
+                }
+                g.nodes[p].children[0] = i
+                break
+            }
+        }
+        i = p
+    }
+}
+
+// Stable node IDs let validation replies refer to a branch even after navigation.
+pub fn Game.detach(mut g: Game, id: u64) {
+    if id == 0 { return }
+    let parent = g.nodes[id].parent
+    if g.below(g.cursor,id) { g.cursor = parent }
+    for i in 0..g.nodes[parent].children.len() {
+        if g.nodes[parent].children[i] == id {
+            let _ = g.nodes[parent].children.try_remove(i)
+            return
+        }
+    }
+}
+
+pub fn Node.annotated(n: Node) -> str {
+    let text = "${n.san}${n.glyph}"
+    for nag in n.nags { text.push(" $nag") }
+    text
+}
+
+pub fn Node.label(n: Node, before: Position) -> str {
+    let dots = if before.white { "." } else { "..." }
+    "${before.full}$dots ${n.annotated()}"
+}
+
+// Iterative traversal avoids recursion in long imported games.
+@derive(Copy)
+pub enum Item { Next(u64), Move(u64), Open, Close }
+
+pub fn Game.items(g: Game) -> Vec<Item> {
+    let stack: Vec<Item> = [.Next(0)]
+    let items: Vec<Item> = []
+    while !stack.is_empty() {
+        let action = stack.pop() ?? Item.Close
+        if action is .Next(id) {
+            let kids = g.nodes[id].children
+            if kids.is_empty() { continue }
+            stack.push(.Next(kids[0]))
+            let i = kids.len()
+            while i > 1 {
+                i -= 1
+                stack.push(.Close)
+                stack.push(.Next(kids[i]))
+                stack.push(.Move(kids[i]))
+                stack.push(.Open)
+            }
+            stack.push(.Move(kids[0]))
+        } else { items.push(action) }
+    }
+    items
+}

@@ -1,0 +1,36 @@
+namespace notation_bench
+
+// Paired SAN/UCI input permits verification without timing chess.js or I/O.
+priv fn benchmark() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let input = std.sys.Stdio.read_all_bytes(8388608)?.to_str()?
+    for line in input.lines() {
+        if line.is_empty() { continue }
+        let fields = line.split("|")
+        if fields.len() != 3 { fail std.Malformed { at: 0 } }
+        let san = fields[0].split(" ")
+        let uci = fields[1].split(" ")
+        let .Ok(initial) = try chess.parse("startpos") else { fail std.Malformed { at: 0 } }
+        let p = initial.clone()
+        let start = std.perf.now_ns()
+        for word in san {
+            let .Ok(m) = try p.read_san(word) else { fail std.Malformed { at: 1 } }
+            p = p.after(m)
+        }
+        let a = std.perf.now_ns()
+        let q = initial.clone()
+        for word in uci {
+            let .Ok(m) = try q.find(word) else { fail std.Malformed { at: 2 } }
+            q = q.after(m)
+        }
+        let b = std.perf.now_ns()
+        let .Ok(game) = try chess.import_pgn(fields[0]) else { fail std.Malformed { at: 3 } }
+        let end = std.perf.now_ns()
+        if p.fen() != fields[2] || q.fen() != fields[2] || game.nodes.len() != san.len()+1 ||
+            game.nodes[san.len()].pos.fen() != fields[2] { fail std.Malformed { at: 4 } }
+        std.sys.Stdio.write_out("${a-start} ${b-a} ${end-b}\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } { benchmark()? }
+}

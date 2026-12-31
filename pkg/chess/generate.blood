@@ -1,0 +1,303 @@
+namespace chess
+
+// A non-king move must capture the checker or block its ray. Intersect
+// the responses to every check so double check leaves only king moves.
+@derive(Copy)
+priv struct Safety {
+    replies: u64 = BOARD
+    pinned: u64 = 0
+}
+
+// Native searches repeatedly ask which line a pin lies on. Keep the
+// smaller direction test for WebAssembly, where the table costs 32 KiB.
+priv fn line_masks() -> [u64;4096] {
+    let table: [u64;4096] = [0;4096]
+    for i in 0..64 {
+        for j in 0..64 { table[i*64+j] = line_mask(i,1u64 << j) }
+    }
+    table
+}
+
+priv const LINES: [u64;4096] = line_masks()
+
+@inline(always)
+priv fn through(i: u64, bit: u64) -> u64 {
+    if std.os.target() is .Wasm { return line_mask(i,bit) }
+    LINES[(i << 6) | bit.trailing_zeros()]
+}
+
+priv fn line_mask(i: u64, bit: u64) -> u64 {
+    if RANKS[i] & bit != 0 { return RANKS[i] }
+    if FILES[i] & bit != 0 { return FILES[i] }
+    if RISING[i] & bit != 0 { return RISING[i] }
+    FALLING[i]
+}
+
+@inline(always)
+priv fn safety(p: Board) -> Safety {
+    let k = p.king
+    let own_bits = p.us
+    let enemy = p.enemy
+    let result = Safety {}
+    let king = 1u64 << k
+    let checks = enemy & ((KNIGHTS[k] & p.knights) | (advance(sideways(king),p.white) & p.pawns))
+    if checks != 0 { result.replies = if checks.clear_lowest() == 0 { checks } else { 0 } }
+    let aligned = enemy & (((FILES[k] | RANKS[k]) & p.orthogonal) | ((RISING[k] | FALLING[k]) & p.diagonal))
+    while aligned != 0 {
+        let slider = aligned & aligned.wrapping_neg()
+        aligned = aligned.clear_lowest()
+        let between = through(k,slider) & ((king-1) ^ (slider-1)) & (BOARD ^ slider)
+        let blockers = between & (own_bits | enemy)
+        if blockers == 0 {
+            result.replies = result.replies & (between | slider)
+        } else if blockers.clear_lowest() == 0 {
+            result.pinned = result.pinned | (blockers & own_bits)
+        }
+    }
+    result
+}
+
+// Remove our king before tracing attacks so it cannot hide a threat on
+// the far side of its current square. A defended capture is also unsafe.
+@inline(always)
+priv fn king_moves(p: Board) -> u64 {
+    let k = p.king
+    let own_bits = p.us
+    let enemy = p.enemy
+    let other = p.other
+    let forbidden = own_bits | KINGS[other] | advance(sideways(p.pawns & enemy),!p.white)
+    if p.knights & enemy != 0 { forbidden = forbidden | horses(p.knights & enemy) }
+    let targets = KINGS[k] & (BOARD ^ forbidden)
+    if targets == 0 { return 0 }
+    let occupied = (own_bits | enemy) ^ (1u64 << k)
+    // When just one square remains, trace attacks from it instead
+    // of tracing every enemy slider.
+    if targets.clear_lowest() == 0 {
+        let i = targets.trailing_zeros()
+        if (rook_attacks(i,occupied) & enemy & p.orthogonal) != 0 ||
+            (bishop_attacks(i,occupied) & enemy & p.diagonal) != 0 { return 0 }
+        return targets
+    }
+    let rooks = enemy & p.orthogonal
+    while rooks != 0 {
+        targets = targets & (BOARD ^ rook_attacks(rooks.trailing_zeros(),occupied))
+        rooks = rooks.clear_lowest()
+    }
+    let bishops = enemy & p.diagonal
+    while bishops != 0 {
+        targets = targets & (BOARD ^ bishop_attacks(bishops.trailing_zeros(),occupied))
+        bishops = bishops.clear_lowest()
+    }
+    targets
+}
+
+// The same legal masks feed the UI, the move counter and recursive
+// enumeration. Only list consumers need mailbox coordinates.
+@derive(Copy)
+priv enum Output { List, Count, Walk(u64) }
+
+@inline(never)
+priv fn descend(p: Board, a: u64, b: u64, promotion: u8, depth: u64) -> u64 {
+    traverse(play(p,a,b,promotion),depth-1)
+}
+
+@inline(always)
+priv fn visit(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan, a: u64, b: u64, promotion: u8) -> u64 {
+    if mode is .Walk(depth) {
+        // At depth two, emit handles all non-pawns as destination sets.
+        // Only individual pawn moves (including en passant) reach here.
+        if plan.sparse { return sparse_pawn_reply(p,a,b,promotion,plan.single) }
+        if depth == 2 { return full_reply(p,a,b,promotion) }
+        return descend(p,a,b,promotion,depth)
+    }
+    moves.push(Move { src: square(a), dst: square(b), promotion })
+    1
+}
+
+@inline(always)
+priv fn emit(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan, i: u64, targets: u64) -> u64 {
+    if mode is .Count { return targets.popcount() }
+    if targets == 0 { return 0 }
+    if mode is .Walk(depth) {
+        if plan.sparse { return sparse_pieces(p,i,targets,plan.single) }
+        if depth == 2 { return piece_replies(p,plan,i,targets) }
+    }
+    let todo = targets
+    let n: u64 = 0
+    while todo != 0 {
+        n += visit(p,mut moves,mode,plan,i,todo.trailing_zeros(),0)
+        todo = todo.clear_lowest()
+    }
+    n
+}
+
+priv const BACK_RANKS: u64 = 0xff000000000000ff
+priv const PROMOTIONS: [u8;4] = ['q','r','b','n']
+
+// Each group has a fixed displacement. Keep the two captures separate
+// because two pawns can attack the same destination.
+@inline(always)
+priv fn pawn_group(p: Board,mut moves: Vec<Move>, targets: u64, delta: i64, mode: Output, plan: ReplyPlan) -> u64 {
+    if targets == 0 { return 0 }
+    if mode is .Walk(depth) {
+        if depth == 2 && !plan.sparse { return pawn_replies(p,plan,targets,delta) }
+    }
+    let todo = targets
+    let n: u64 = 0
+    while todo != 0 {
+        let i = todo.trailing_zeros()
+        let src = step(i,-delta)
+        if i < 8 || i >= 56 {
+            for promotion in PROMOTIONS { n += visit(p,mut moves,mode,plan,src,i,promotion) }
+        } else { n += visit(p,mut moves,mode,plan,src,i,0) }
+        todo = todo.clear_lowest()
+    }
+    n
+}
+
+@inline(always)
+priv fn pawn_moves(p: Board, mut moves: Vec<Move>, pawns: u64, empty: u64, enemy: u64, allowed: u64, mode: Output, plan: ReplyPlan) -> u64 {
+    if mode is .Count { return pawn_total(pawns,pawns,enemy,BOARD ^ empty,allowed,p.white) }
+    let dir = if p.white { 8i64 } else { -8i64 }
+    let single = advance(pawns,p.white) & empty
+    let third = if p.white { 0xff0000u64 } else { 0xff0000000000u64 }
+    let double = advance(single & third,p.white) & empty
+    let left = advance((pawns & LEFT) >> 1,p.white)
+    let right = advance((pawns & RIGHT) << 1,p.white)
+    pawn_group(p,mut moves,single & allowed,dir,mode,plan) +
+        pawn_group(p,mut moves,double & allowed,2*dir,mode,plan) +
+        pawn_group(p,mut moves,left & enemy & allowed,dir-1,mode,plan) +
+        pawn_group(p,mut moves,right & enemy & allowed,dir+1,mode,plan)
+}
+
+@inline(always)
+priv fn generate(p: Board, mut moves: Vec<Move>, mode: Output, plan: ReplyPlan) -> u64 {
+    let us = p.us
+    let enemy = p.enemy
+    let occupied = us | enemy
+    let k = p.king
+    let guard = safety(p)
+    let king_targets = king_moves(p)
+    if p.rights != 0 && guard.replies == BOARD && king_targets != 0 {
+        king_targets = king_targets | castle_targets(p,k,occupied,king_targets)
+    }
+    let count = emit(p,mut moves,mode,plan,k,king_targets)
+
+    let pawns = p.pawns & us
+    if pawns != 0 {
+        // En passant changes three squares and can even remove a checking
+        // pawn away from the destination. Test the actual resulting board.
+        if p.ep != 0 {
+            let origins = advance(sideways(p.ep),!p.white) & pawns
+            while origins != 0 {
+                let to = p.ep
+                let taken = advance(to,!p.white)
+                let from = origins & origins.wrapping_neg()
+                if !attacked(p,k,!p.white,enemy ^ taken,occupied ^ from ^ taken ^ to) {
+                    count += if mode is .Count { 1 } else {
+                        visit(p,mut moves,mode,plan,origins.trailing_zeros(),to.trailing_zeros(),0)
+                    }
+                }
+                origins = origins.clear_lowest()
+            }
+        }
+        let pinned = pawns & guard.pinned
+        count += pawn_moves(p,mut moves,pawns ^ pinned,BOARD ^ occupied,enemy,guard.replies,mode,plan)
+        while pinned != 0 {
+            let bit = pinned & pinned.wrapping_neg()
+            count += pawn_moves(p,mut moves,bit,BOARD ^ occupied,enemy,guard.replies & through(k,bit),mode,plan)
+            pinned = pinned.clear_lowest()
+        }
+    }
+    let allowed = guard.replies & (BOARD ^ us)
+    if mode is .Count && guard.pinned == 0 { return count + piece_moves(p,us,occupied,allowed) }
+    let knights = us & p.knights & (BOARD ^ guard.pinned)
+    while knights != 0 {
+        let i = knights.trailing_zeros()
+        let targets = KNIGHTS[i] & allowed
+        count += emit(p,mut moves,mode,plan,i,targets)
+        knights = knights.clear_lowest()
+    }
+
+    // Visit all queen destinations together so a queen leaving a pin
+    // needs just one recalculation. Preserve move order for list callers.
+    let rooks = us & p.orthogonal
+    while rooks != 0 {
+        let i = rooks.trailing_zeros()
+        let targets = rook_attacks(i,occupied) & allowed
+        if mode is .Walk(_) && p.diagonal & (1u64 << i) != 0 { targets = targets | (bishop_attacks(i,occupied) & allowed) }
+        if guard.pinned & (1u64 << i) != 0 { targets = targets & through(k,1u64 << i) }
+        count += emit(p,mut moves,mode,plan,i,targets)
+        rooks = rooks.clear_lowest()
+    }
+    let bishops = us & p.diagonal
+    if mode is .Walk(_) { bishops = bishops & (BOARD ^ p.orthogonal) }
+    while bishops != 0 {
+        let i = bishops.trailing_zeros()
+        let targets = bishop_attacks(i,occupied) & allowed
+        if guard.pinned & (1u64 << i) != 0 { targets = targets & through(k,1u64 << i) }
+        count += emit(p,mut moves,mode,plan,i,targets)
+        bishops = bishops.clear_lowest()
+    }
+    count
+}
+
+pub fn Position.legal(p: Position) -> Vec<Move> {
+    let moves = Vec.with_capacity<Move>(32)
+    let _ = generate(board(p),mut moves,.List,ReplyPlan {})
+    moves
+}
+
+@inline(always)
+priv fn count_moves(p: Board) -> u64 {
+    let unused: Vec<Move> = []
+    generate(p,mut unused,.Count,ReplyPlan {})
+}
+
+pub fn Position.legal_count(p: Position) -> u64 { count_moves(board(p)) }
+priv fn has_move(p: Position) -> bool { p.legal_count() != 0 }
+
+priv fn traverse(p: Board, depth: u64) -> u64 {
+    if depth == 1 { return count_moves(p) }
+    let unused: Vec<Move> = []
+    let plan = if depth == 2 { prepare_replies(p) } else { ReplyPlan {} }
+    generate(p,mut unused,.Walk(depth),plan)
+}
+
+/// Count all legal lines of exactly this many plies, ignoring draw claims.
+pub fn Position.perft(p: Position, depth: u64) -> u64 {
+    if depth == 0 { 1 } else { traverse(board(p),depth) }
+}
+
+/// Count legal lines using the caller's task pool. Split only at the top
+/// of the tree so workers run the same allocation-free serial traversal.
+pub fn Position.perft_parallel(p: Position, depth: u64) -> u64 needs { std.tasks.Tasks } {
+    if depth < 4 || std.tasks.Tasks.width() == 1 { return p.perft(depth) }
+    let root = board(p)
+    let moves = Vec.with_capacity<Move>(32)
+    let _ = generate(root,mut moves,.List,ReplyPlan {})
+    if moves.is_empty() { return 0 }
+    // A second ply balances large subtrees and narrow roots. For most
+    // depth-four positions, distributing just the first ply costs less.
+    let counts = if depth >= 5 || moves.len() < std.tasks.Tasks.width() {
+        let branches = Vec.with_capacity<Board>(moves.len()*32)
+        let replies = Vec.with_capacity<Move>(32)
+        for m in moves {
+            let child = play(root,index(m.src),index(m.dst),m.promotion)
+            replies.clear()
+            let _ = generate(child,mut replies,.List,ReplyPlan {})
+            for reply in replies {
+                branches.push(play(child,index(reply.src),index(reply.dst),reply.promotion))
+            }
+        }
+        if branches.is_empty() { return 0 }
+        std.tasks.par_map_dynamic(branches,2) { b => traverse(b,depth-2) }
+    } else {
+        std.tasks.par_map_dynamic(moves,1) { m =>
+            traverse(play(root,index(m.src),index(m.dst),m.promotion),depth-1)
+        }
+    }
+    let total: u64 = 0
+    for n in counts { total += n }
+    total
+}

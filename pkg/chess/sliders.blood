@@ -1,0 +1,118 @@
+namespace chess
+
+@derive(Copy)
+priv struct SliderIndex {
+    mask: u64
+    factor: u64
+    shift: u64
+    offset: u64
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn SliderIndex.slot(index: SliderIndex, occupied: u64) -> u64 {
+    index.offset + (((occupied & index.mask) * index.factor) >> index.shift)
+}
+
+// The multipliers were found by trying sparse 64-bit values (the AND of
+// three random words) until all blocker subsets mapped to distinct slots.
+// Interior blockers determine a slider's span. Edge squares are always
+// included if reached. A collision-free multiplier for each origin maps
+// all subsets of its mask to a consecutive range of table slots.
+priv fn slider_indexes(factors: [u64;64], straight: bool) -> [SliderIndex;64] {
+    let empty = SliderIndex { mask: 0, factor: 0, shift: 0, offset: 0 }
+    let indexes: [SliderIndex;64] = [empty;64]
+    let offset: u64 = 0
+    for i in 0..64 {
+        let mask = if straight {
+            (RANKS[i] & 0x7e7e7e7e7e7e7e7e) | (FILES[i] & 0x00ffffffffffff00)
+        } else { (RISING[i] | FALLING[i]) & 0x007e7e7e7e7e7e00 }
+        indexes[i] = SliderIndex { mask, factor: factors[i], shift: 64-mask.popcount(), offset }
+        offset += 1u64 << mask.popcount()
+    }
+    indexes
+}
+
+priv const BISHOP_INDEX: [SliderIndex;64] = slider_indexes([
+    0x0182081800808204, 0x0120140424802200, 0x0010840081e8a004, 0x80180a00290401a8,
+    0x0007104128a04000, 0x1102080308802421, 0x0404208804100028, 0x4800802888200840,
+    0x8100200290420094, 0x01000810988a0840, 0x8200502c10404001, 0x3000a81841124803,
+    0x0902041044405104, 0x0210010128420028, 0x0002404804314804, 0x2002204406081221,
+    0x001041c082082108, 0x002020581210c204, 0x0050804040820240, 0x0602000c4011009c,
+    0x100400421022040b, 0x0002008108220200, 0x00140012188a0800, 0x3809042080809020,
+    0x60c8460140245800, 0x8004900004010800, 0x02a3500001010200, 0x0020088088020440,
+    0x2001010041444000, 0x0008060040406200, 0xc08910400e080420, 0x8080808010340400,
+    0x062404211044600a, 0x800201100ce10200, 0x0000144802100480, 0x0000202020880080,
+    0x00a0081004084040, 0x0281121080880804, 0x12c80224020080c0, 0x00040c8a00708060,
+    0x08411c1040408400, 0x0004010403001000, 0x0409040024000200, 0x00000a2018085101,
+    0xc08004090c000200, 0x0004008082000104, 0x0020040110400610, 0x2010820040408100,
+    0x000200b024106000, 0x0208210410041000, 0x4001802084105010, 0x0800000084045080,
+    0x1809015002120010, 0x0800082008808000, 0x2431201821004020, 0x18101401025e0802,
+    0x0400430048200480, 0x0000008084016000, 0x1800009114010409, 0x5042040020209822,
+    0x0000000091021203, 0x0008080902080208, 0x8000904212040420, 0x4009810408020420,
+],false)
+
+@overflow(wrap)
+priv fn bishop_table() -> [u64;5248] {
+    let table: [u64;5248] = [0;5248]
+    for i in 0..64 {
+        let index = BISHOP_INDEX[i]
+        let occ: u64 = 0
+        loop {
+            table[index.slot(occ)] = bishop_span(i,occ)
+            occ = (occ-index.mask) & index.mask
+            if occ == 0 { break }
+        }
+    }
+    table
+}
+
+priv const BISHOP_TABLE: [u64;5248] = bishop_table()
+
+@inline(always)
+priv fn bishop_attacks(i: u64, occupied: u64) -> u64 {
+    if std.os.target() is .Wasm { return bishop_span(i,occupied) }
+    BISHOP_TABLE[BISHOP_INDEX[i].slot(occupied)]
+}
+
+priv const ROOK_INDEX: [SliderIndex;64] = slider_indexes([
+    0x1080001040008020, 0x6140001000200041, 0x088010000a802000, 0x0480100088002480,
+    0x0600245020120008, 0x0100080100020400, 0x1080088051000200, 0x020001004400802a,
+    0x0080800080400020, 0x1006400020085004, 0x4810802000100484, 0x0081001000082100,
+    0x0002804400080180, 0x000a004410480200, 0x08c600020004a841, 0x0002000200408401,
+    0x1080044000200840, 0x0010004040002000, 0x00e0008020100080, 0x2602020010084020,
+    0x0000050008010070, 0x0042808002000400, 0x00000c0002101128, 0x00404a0000440081,
+    0x2820800280224000, 0xc020200040100040, 0x1080110100200040, 0x0040080080801000,
+    0x3600040080080080, 0x0e20020080040080, 0x1102084400411002, 0x4184084200011584,
+    0x021080004100210a, 0x0680804000802004, 0x2420200101004010, 0x11780a0012002040,
+    0x890200200a000410, 0x40a0400408011020, 0x010a000402000801, 0x0008005082000104,
+    0x0040400680248001, 0x8a20200050004000, 0x2090a00105110040, 0x0000100842020020,
+    0x8410080004008080, 0x040600c8b0620004, 0x0088813022040008, 0x0000048309420004,
+    0x44800040006000c0, 0x1080400100209100, 0x4200200010008080, 0x0000100048008280,
+    0xac00040080380280, 0x00c4000402008080, 0x0000012802300400, 0x4402040880490200,
+    0x0001214412008102, 0x208080a200510342, 0x4200082001001041, 0x0001001002200409,
+    0x0041000208001005, 0x0005000842040007, 0x0008014208009004, 0x0900002084104102,
+],true)
+
+@overflow(wrap)
+priv fn rook_table() -> [u64;102400] {
+    let table: [u64;102400] = [0;102400]
+    for i in 0..64 {
+        let index = ROOK_INDEX[i]
+        let occ: u64 = 0
+        loop {
+            table[index.slot(occ)] = rook_span(i,occ)
+            occ = (occ-index.mask) & index.mask
+            if occ == 0 { break }
+        }
+    }
+    table
+}
+
+priv const ROOK_TABLE: [u64;102400] = rook_table()
+
+@inline(always)
+priv fn rook_attacks(i: u64, occupied: u64) -> u64 {
+    if std.os.target() is .Wasm { return rook_span(i,occupied) }
+    ROOK_TABLE[ROOK_INDEX[i].slot(occupied)]
+}

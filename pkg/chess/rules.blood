@@ -1,0 +1,143 @@
+namespace chess
+
+// 10-wide mailbox, two extra ranks at either end for knight jumps.
+// a1 is 21. Empty squares are zero. Uppercase pieces are white.
+
+@derive(Eq, Hash)
+pub struct Position {
+    cells: [u8; 120] = [0; 120]
+    white_pieces: u64 = 0
+    black_pieces: u64 = 0
+    pawns: u64 = 0
+    knights: u64 = 0
+    orthogonal: u64 = 0
+    diagonal: u64 = 0
+    pub white: bool = true
+    pub rights: u8 = 0
+    pub ep: u64 = 0
+    pub half: u64 = 0
+    pub full: u64 = 1
+    pub wk: u64 = 0
+    pub bk: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Move {
+    pub src: u64
+    pub dst: u64
+    pub promotion: u8 = 0
+}
+
+pub fn inside(s: u64) -> bool { s >= 21 && s <= 98 && s % 10 >= 1 && s % 10 <= 8 }
+pub fn square(index: u64) -> u64 { 21 + index / 8 * 10 + index % 8 }
+priv fn indices() -> [u64;120] {
+    let offsets: [u64;120] = [64;120]
+    for i in 0..64 { offsets[square(i)] = i }
+    offsets
+}
+priv const INDICES: [u64;120] = indices()
+pub fn index(s: u64) -> u64 { INDICES[s] }
+priv const NAMES: str = "a1b1c1d1e1f1g1h1a2b2c2d2e2f2g2h2a3b3c3d3e3f3g3h3a4b4c4d4e4f4g4h4a5b5c5d5e5f5g5h5a6b6c6d6e6f6g6h6a7b7c7d7e7f7g7h7a8b8c8d8e8f8g8h8"
+
+pub fn name(s: u64) -> str {
+    let i = 2*index(s)
+    NAMES[i..i+2].clone()
+}
+pub fn letter(c: u8) -> str { std.text.from_utf8([c]) ?? "" }
+pub fn Move.uci(m: Move) -> str {
+    let a = 2*index(m.src)
+    let b = 2*index(m.dst)
+    let text = NAMES[a..a+2].clone()
+    text.push(NAMES[b..b+2])
+    if m.promotion != 0 { text.push(letter(m.promotion)) }
+    text
+}
+
+priv fn step(s: u64, d: i64) -> u64 { (s.to_i64() + d).to_u64() }
+priv fn forward(white: bool) -> i64 { if white { 10 } else { -10 } }
+priv fn own(c: u8, white: bool) -> bool { c != 0 && std.text.is_ascii_upper(c) == white }
+priv fn colored(role: u8, white: bool) -> u8 { if white { std.text.ascii_upper(role) } else { role } }
+
+priv const RAYS: [i64; 8] = [1,-1,10,-10,9,-9,11,-11]
+priv const JUMPS: [i64; 8] = [8,-8,12,-12,19,-19,21,-21]
+
+pub fn Position.piece(p: Position, s: u64) -> u8 { p.cells[s] }
+
+// Change the indicated squares for one role. Queens belong to both
+// sliding sets. The kings already have dedicated square fields.
+priv fn toggle(mut p: Position, role: u8, bits: u64) {
+    match role {
+        'p' => p.pawns = p.pawns ^ bits,
+        'n' => p.knights = p.knights ^ bits,
+        'r' => p.orthogonal = p.orthogonal ^ bits,
+        'b' => p.diagonal = p.diagonal ^ bits,
+        'q' => {
+            p.orthogonal = p.orthogonal ^ bits
+            p.diagonal = p.diagonal ^ bits
+        },
+        _ => (),
+    }
+}
+
+/// Place a piece on an empty square while constructing a position.
+pub fn Position.place(mut p: Position, s: u64, c: u8) requires inside(s) && p.cells[s] == 0 && c != 0 {
+    let bit = 1u64 << index(s)
+    p.cells[s] = c
+    if std.text.is_ascii_upper(c) { p.white_pieces = p.white_pieces | bit }
+    else { p.black_pieces = p.black_pieces | bit }
+    if c == 'K' { p.wk = s }
+    if c == 'k' { p.bk = s }
+    toggle(mut p,std.text.ascii_lower(c),bit)
+}
+
+pub fn Position.attacked(p: Position, s: u64, by_white: bool) -> bool {
+    let pieces = if by_white { p.white_pieces } else { p.black_pieces }
+    attacked(board(p),index(s),by_white,pieces,p.white_pieces | p.black_pieces)
+}
+
+pub fn Position.check(p: Position) -> bool { p.attacked(if p.white { p.wk } else { p.bk }, !p.white) }
+
+/// Apply a generated move. External input must first match a legal move.
+pub fn Position.after(p: Position, m: Move) -> Position {
+    let a = m.src
+    let b = m.dst
+    let next = play(board(p),index(a),index(b),m.promotion)
+    let c = p.cells[a]
+    let role = std.text.ascii_lower(c)
+    let q = Position {
+        cells: p.cells, white: next.white, rights: next.rights,
+        ep: if next.ep == 0 { 0 } else { square(next.ep.trailing_zeros()) },
+        full: if p.white { p.full } else { p.full+1 },
+        half: if role == 'p' || p.cells[b] != 0 { 0 } else { p.half+1 },
+        wk: if c == 'K' { b } else { p.wk },
+        bk: if c == 'k' { b } else { p.bk },
+        white_pieces: if next.white { next.us } else { next.enemy },
+        black_pieces: if next.white { next.enemy } else { next.us },
+        pawns: next.pawns, knights: next.knights, orthogonal: next.orthogonal, diagonal: next.diagonal,
+    }
+    q.cells[a] = 0
+    q.cells[b] = if m.promotion == 0 { c } else { colored(m.promotion,p.white) }
+    if role == 'p' && b == p.ep { q.cells[step(b,-forward(p.white))] = 0 }
+    if role == 'k' && (b == a+2 || a == b+2) {
+        let rook = if b > a { a+3 } else { a-4 }
+        q.cells[(a+b)/2] = p.cells[rook]
+        q.cells[rook] = 0
+    }
+    q
+}
+
+priv fn offer(p: Position, mut moves: Vec<Move>, a: u64, b: u64) {
+    let m = Move { src: a, dst: b }
+    let q = play(board(p),index(a),index(b),0)
+    if attacked(q,q.other,q.white,q.us,q.us | q.enemy) { return }
+    if (b < 30 || b > 90) && std.text.ascii_lower(p.cells[a]) == 'p' {
+        for c in PROMOTIONS { m.promotion = c; moves.push(m) }
+    } else { moves.push(m) }
+}
+
+priv fn castles(p: Position, mut moves: Vec<Move>, a: u64) {
+    let k = index(a)
+    let bits = board(p)
+    let targets = castle_targets(bits,k,bits.us | bits.enemy,king_moves(bits))
+    let _ = emit(bits,mut moves,.List,ReplyPlan {},k,targets)
+}

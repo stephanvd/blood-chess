@@ -1,0 +1,119 @@
+namespace chess
+
+// Only the information required to enumerate legal continuations.
+// Squares are 0..63 here. The mailbox and move clocks stay in Position.
+@derive(Eq)
+priv struct Board {
+    us: u64
+    enemy: u64
+    pawns: u64
+    knights: u64
+    orthogonal: u64
+    diagonal: u64
+    king: u64
+    other: u64
+    ep: u64
+    rights: u8
+    white: bool
+}
+
+@inline(always)
+priv fn board(p: Position) -> Board {
+    Board {
+        us: if p.white { p.white_pieces } else { p.black_pieces },
+        enemy: if p.white { p.black_pieces } else { p.white_pieces },
+        pawns: p.pawns, knights: p.knights, orthogonal: p.orthogonal, diagonal: p.diagonal,
+        king: index(if p.white { p.wk } else { p.bk }),
+        other: index(if p.white { p.bk } else { p.wk }),
+        ep: if p.ep == 0 { 0 } else { 1u64 << index(p.ep) },
+        rights: p.rights, white: p.white,
+    }
+}
+
+@inline(always)
+priv fn attacked(p: Board, i: u64, by_white: bool, pieces: u64, occupied: u64) -> bool {
+    let king = if by_white == p.white { p.king } else { p.other }
+    (advance(sideways(1u64 << i),!by_white) & p.pawns & pieces) != 0 ||
+        (KNIGHTS[i] & p.knights & pieces) != 0 ||
+        (KINGS[i] & (1u64 << king)) != 0 ||
+        (rook_attacks(i,occupied) & p.orthogonal & pieces) != 0 ||
+        (bishop_attacks(i,occupied) & p.diagonal & pieces) != 0
+}
+
+priv fn rights_masks() -> [u8;64] {
+    let keep: [u8;64] = [15;64]
+    keep[0] = 13
+    keep[4] = 12
+    keep[7] = 14
+    keep[56] = 7
+    keep[60] = 3
+    keep[63] = 11
+    keep
+}
+
+priv const KEEP_RIGHTS: [u8;64] = rights_masks()
+
+// Transfer the source bit in every role plane, replacing any captured piece.
+@inline(always)
+priv fn transfer(bits: u64, keep: u64, from: u64, to: u64) -> u64 {
+    (bits & keep) | (if bits & from != 0 { to } else { 0 })
+}
+
+@inline(always)
+priv fn play(p: Board, a: u64, b: u64, promotion: u8) -> Board {
+    let from = 1u64 << a
+    let to = 1u64 << b
+    let moved = from | to
+    let keep = BOARD ^ moved
+    let q = Board {
+        us: p.enemy & (BOARD ^ to), enemy: p.us ^ moved,
+        king: p.other, other: p.king, white: !p.white,
+        rights: p.rights & KEEP_RIGHTS[a] & KEEP_RIGHTS[b], ep: 0,
+        pawns: transfer(p.pawns,keep,from,to),
+        knights: transfer(p.knights,keep,from,to),
+        orthogonal: transfer(p.orthogonal,keep,from,to),
+        diagonal: transfer(p.diagonal,keep,from,to),
+    }
+    if p.pawns & from != 0 {
+        if p.ep == to {
+            let captured = advance(to,!p.white)
+            q.pawns = q.pawns ^ captured
+            q.us = q.us ^ captured
+        }
+        // On a legal two-square pawn push only rank bit 1 changes.
+        if (a ^ b) == 16 { q.ep = advance(from,p.white) }
+        if promotion != 0 {
+            q.pawns = q.pawns ^ to
+            if promotion == 'n' { q.knights = q.knights | to }
+            if promotion == 'r' || promotion == 'q' { q.orthogonal = q.orthogonal | to }
+            if promotion == 'b' || promotion == 'q' { q.diagonal = q.diagonal | to }
+        }
+    } else if a == p.king {
+        q.other = b
+        if b == a+2 || a == b+2 {
+            let shift = if b > a { (from << 3) | (from << 1) } else { (from >> 4) | (from >> 1) }
+            q.orthogonal = q.orthogonal ^ shift
+            q.enemy = q.enemy ^ shift
+        }
+    }
+    q
+}
+
+// The king is not in check, so its starting square cannot hide a
+// horizontal attack on the transit or destination square.
+@inline(always)
+priv fn castle_targets(p: Board, k: u64, occupied: u64, transit: u64) -> u64 {
+    let mask: u8 = if p.white { 1 } else { 4 }
+    let bit = 1u64 << k
+    let enemy = p.enemy
+    let targets: u64 = 0
+    if p.rights & mask != 0 && occupied & ((bit << 1) | (bit << 2)) == 0 &&
+        transit & (bit << 1) != 0 && !attacked(p,k+2,!p.white,enemy,occupied) {
+        targets = bit << 2
+    }
+    if p.rights & (mask*2) != 0 && occupied & ((bit >> 3) | (bit >> 2) | (bit >> 1)) == 0 &&
+        transit & (bit >> 1) != 0 && !attacked(p,k-2,!p.white,enemy,occupied) {
+        targets = targets | (bit >> 2)
+    }
+    targets
+}

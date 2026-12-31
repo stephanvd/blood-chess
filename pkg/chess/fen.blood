@@ -1,0 +1,109 @@
+namespace chess
+
+pub const START: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+pub enum Error { Invalid(str) }
+
+priv fn counter(s: str) -> u64 fails { Error } {
+    let n = std.num.parse_u64(s) ?? 100000000
+    if n > 1000000 { fail .Invalid("Invalid FEN counter") }
+    n
+}
+
+pub fn parse(fen: str) -> Position fails { Error } {
+    let fields = (if fen == "startpos" { START } else { fen.trim() }).split(" ")
+    if fields.len() != 6 { fail .Invalid("Expected six FEN fields") }
+    let p = Position {}
+    p.white = match fields[1] {
+        "w" => true, "b" => false, _ => fail .Invalid("Invalid side to move"),
+    }
+    p.half = counter(fields[4])?
+    p.full = counter(fields[5])?
+    if p.full == 0 { fail .Invalid("Move numbers start at 1") }
+    let rows = fields[0].split("/")
+    if rows.len() != 8 { fail .Invalid("Expected eight ranks") }
+    let counts: [u64;4] = [0;4]
+    for row in 0..8 {
+        let col: u64 = 0
+        let gap = false
+        for c in std.bytes.of_str(rows[row]) {
+            if c >= '1' && c <= '8' && !gap {
+                col += c.to_u64() - '0'
+                gap = true
+                continue
+            }
+            if col >= 8 || c >= 128 || !"PNBRQKpnbrqk".contains(letter(c)) {
+                fail .Invalid("Invalid piece or rank")
+            }
+            gap = false
+            let s = square((7-row)*8+col)
+            let side: u64 = if std.text.is_ascii_upper(c) { 0 } else { 1 }
+            counts[side] += 1
+            if c == 'K' {
+                if p.wk != 0 { fail .Invalid("Extra white king") }
+            }
+            if c == 'k' {
+                if p.bk != 0 { fail .Invalid("Extra black king") }
+            }
+            if c == 'p' || c == 'P' {
+                if row == 0 || row == 7 { fail .Invalid("Pawn on back rank") }
+                counts[side+2] += 1
+            }
+            p.place(s,c)
+            col += 1
+        }
+        if col != 8 { fail .Invalid("Expected eight files per rank") }
+    }
+    if counts[0] > 16 || counts[1] > 16 || counts[2] > 8 || counts[3] > 8 { fail .Invalid("Too many pieces") }
+    if p.wk == 0 || p.bk == 0 { fail .Invalid("Both kings are required") }
+    if p.attacked(if p.white { p.bk } else { p.wk },p.white) { fail .Invalid("Side that just moved is in check") }
+    if fields[2] != "-" {
+        if fields[2].is_empty() { fail .Invalid("Missing castling rights") }
+        for c in std.bytes.of_str(fields[2]) {
+            let bit: u8 = match c {
+                'K' if p.wk == 25 && p.cells[28] == 'R' => 1,
+                'Q' if p.wk == 25 && p.cells[21] == 'R' => 2,
+                'k' if p.bk == 95 && p.cells[98] == 'r' => 4,
+                'q' if p.bk == 95 && p.cells[91] == 'r' => 8,
+                _ => fail .Invalid("Impossible castling rights"),
+            }
+            if p.rights & bit != 0 { fail .Invalid("Duplicate castling right") }
+            p.rights = p.rights | bit
+        }
+    }
+    if fields[3] != "-" {
+        let e = fields[3]
+        if e.len() != 2 || e.byte(0) < 'a' || e.byte(0) > 'h' || e.byte(1) != (if p.white { '6' } else { '3' }) {
+            fail .Invalid("Invalid en passant target")
+        }
+        p.ep = (if p.white { 71 } else { 41 }) + e.byte(0).to_u64() - 'a'
+        let d = forward(p.white)
+        if p.cells[p.ep] != 0 || p.cells[step(p.ep,d)] != 0 || p.cells[step(p.ep,-d)] != colored('p',!p.white) || p.half != 0 {
+            fail .Invalid("Impossible en passant target")
+        }
+    }
+    p
+}
+
+pub fn Position.fen(p: Position) -> str {
+    let s = ""
+    for row in 0..8 {
+        if row > 0 { s.push("/") }
+        let gap: u64 = 0
+        for col in 0..8 {
+            let c = p.cells[square((7-row)*8+col)]
+            if c == 0 { gap += 1; continue }
+            if gap > 0 { s.push("$gap"); gap = 0 }
+            s.push(letter(c))
+        }
+        if gap > 0 { s.push("$gap") }
+    }
+    s.push(if p.white { " w " } else { " b " })
+    if p.rights == 0 { s.push("-") }
+    if p.rights & 1 != 0 { s.push("K") }
+    if p.rights & 2 != 0 { s.push("Q") }
+    if p.rights & 4 != 0 { s.push("k") }
+    if p.rights & 8 != 0 { s.push("q") }
+    s.push(" ${if p.ep == 0 { "-" } else { name(p.ep) }} ${p.half} ${p.full}")
+    s
+}

@@ -1,0 +1,316 @@
+namespace chess
+
+pub fn valid_mark(s: str) -> bool {
+    if (s.len() != 3 && s.len() != 5) || s.byte(0) >= 128 || !"GRYBO".contains(letter(s.byte(0))) { return false }
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if i%2 == 1 {
+            if c < 'a' || c > 'h' { return false }
+        } else if c < '1' || c > '8' { return false }
+    }
+    true
+}
+
+priv fn comment(mut node: Node, body: str) {
+    let words = ""
+    let first = true
+    for part in move body.split("[") {
+        if first { first = false; words.push(part); continue }
+        let stop = part.find("]") ?? part.len()
+        if (part.starts_with("%cal ") || part.starts_with("%csl ")) && stop < part.len() {
+            for mark in part[5..stop].clone().split(",") {
+                if valid_mark(mark.trim()) { node.marks.push(mark.trim()) }
+            }
+            words.push(part[stop+1..part.len()])
+        } else {
+            words.push("[")
+            words.push(part)
+        }
+    }
+    if !words.trim().is_empty() {
+        if !node.note.is_empty() { node.note.push(" ") }
+        node.note.push(words.trim())
+    }
+}
+
+priv fn whitespace(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+priv fn space_at(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if whitespace(c) || c == 11 || c == 12 { return 1 }
+    if c == 194 && i+1 < s.len() && s.byte(i+1) == 160 { return 2 }
+    if c == 226 && i+2 < s.len() && s.byte(i+1) == 128 && (s.byte(i+2) == 175 || s.byte(i+2) == 137) { return 3 }
+    0
+}
+
+priv fn normalize_lines(input: str) -> str {
+    let s = input.replace("\r\n","\n").replace("\r","\n")
+    if s.starts_with("﻿") { s = s[3..s.len()].clone() }
+    if !s.starts_with("%") && !s.contains("\n%") { return s }
+    let out = ""
+    for line in s.lines() {
+        if line.starts_with("%") { continue }
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+priv fn result_text(s: str) -> str {
+    if s.is_empty() || s.len() > 14 || (s.byte(0) != '1' && s.byte(0) != '0' && s.byte(0) < 128) { return s.clone() }
+    let normalized = s.replace("–","-").replace("−","-").replace("½","1/2")
+    if normalized == "1/2" { "1/2-1/2" } else { normalized }
+}
+
+priv fn comment_end(s: str, i: u64) -> u64 fails { Error } {
+    let brace = s.byte(i) == '{'
+    let end = s.find_from(if brace { "}" } else { "\n" },i+1) ?? s.len()
+    if brace && end == s.len() { fail .Invalid("Unclosed comment") }
+    end
+}
+
+priv fn last_was_ep(game: Game) -> bool {
+    if game.cursor == 0 { return false }
+    let n = game.nodes[game.cursor]
+    let before = game.nodes[n.parent].pos
+    if before.ep == 0 { return false }
+    let .Ok(m) = try before.find(n.uci) else { return false }
+    m.dst == before.ep && std.text.ascii_lower(before.cells[m.src]) == 'p'
+}
+
+priv fn read_token(mut game: Game, word: str, at_branch: bool) fails { Error } {
+    let a: u64 = 0
+    while a < word.len() && word.byte(a) >= '0' && word.byte(a) <= '9' { a += 1 }
+    if a == word.len() { return }
+    if word.byte(a) != '.' { a = 0 }
+    while a < word.len() && word.byte(a) == '.' { a += 1 }
+    if a == word.len() { return }
+    let b = word.len()
+    while b > a && (word.byte(b-1) == '!' || word.byte(b-1) == '?') { b -= 1 }
+    let body = word[a..b].clone()
+    let ep = body.ends_with("e.p.")
+    if ep { body = body[0..body.len()-4].clone() }
+    if !body.is_empty() {
+        let p = game.pos()
+        let m = p.read_san(body) catch {
+            Error.Invalid(reason) => fail .Invalid("Move ${p.full} (${if p.white { "White" } else { "Black" }}). $reason"),
+        }
+        game.append_move(m)?
+    }
+    if body.is_empty() && (game.cursor == 0 || at_branch) { fail .Invalid("Annotation without a move") }
+    if ep && !last_was_ep(game) { fail .Invalid("Unexpected en passant annotation") }
+    if b < word.len() {
+        let symbol = word[b..word.len()].clone()
+        if symbol.len() > 2 || !game.nodes[game.cursor].glyph.is_empty() { fail .Invalid("Invalid annotation $symbol") }
+        game.nodes[game.cursor].glyph = move symbol
+    }
+}
+
+priv fn valid_result(s: str) -> bool {
+    s == "*" || s == "1-0" || s == "0-1" || s == "1/2-1/2"
+}
+
+pub fn import_pgn(input: str) -> Game fails { Error } {
+    if input.is_empty() || input.len() > MAX_PGN_BYTES { fail .Invalid("Paste one game up to 256 KiB") }
+    let s = normalize_lines(input)
+    let tags: Vec<str> = []
+    let names = Set.new<str>()
+    let preface: Vec<str> = []
+    let root = START.clone()
+    let result = "*"
+    let has_result = false
+    let i: u64 = 0
+    let setup = false
+    let has_fen = false
+    while i < s.len() {
+        let space = space_at(s,i)
+        if space > 0 { i += space; continue }
+        if s.byte(i) == ';' || s.byte(i) == '{' {
+            let end = comment_end(s,i)?
+            preface.push(s[i+1..end].clone())
+            i = end+1
+            continue
+        }
+        if s.byte(i) != '[' { break }
+        let start = i
+        let quote = s.find_from("\"",i) ?? s.len()
+        if quote == s.len() { fail .Invalid("Malformed PGN header") }
+        let key = s[i+1..quote].trim()
+        if key.is_empty() || !names.insert(key.clone()) { fail .Invalid("Missing or duplicate PGN tag $key") }
+        for c in std.bytes.of_str(key) {
+            if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_' {
+                fail .Invalid("Malformed PGN tag")
+            }
+        }
+        i = quote+1
+        while i < s.len() && s.byte(i) != '"' {
+            if s.byte(i) == '\\' { i += 1 }
+            i += 1
+        }
+        if i >= s.len() { fail .Invalid("Unclosed header") }
+        let value = s[quote+1..i].clone()
+        i += 1
+        while i < s.len() && whitespace(s.byte(i)) { i += 1 }
+        if i >= s.len() || s.byte(i) != ']' { fail .Invalid("Missing ]") }
+        i += 1
+        match key {
+            "FEN" => {
+                root = value.trim()
+                if root.split(" ").len() == 4 { root.push(" 0 1") }
+                has_fen = true
+            },
+            "SetUp" => {
+                if value != "0" && value != "1" { fail .Invalid("Invalid SetUp tag") }
+                setup = value == "1"
+            },
+            "Variant" => {
+                let variant = std.text.ascii_lower_str(value.trim())
+                if variant != "standard" && variant != "chess" && variant != "from position" && variant != "normal" {
+                    fail .Invalid("Unsupported variant: $value")
+                }
+                tags.push(s[start..i].clone())
+            },
+            "Result" => {
+                result = result_text(value)
+                if !valid_result(result) { fail .Invalid("Invalid Result header") }
+                has_result = true
+            },
+            _ => tags.push(s[start..i].clone()),
+        }
+    }
+    if setup && !has_fen { fail .Invalid("Missing FEN") }
+    if !setup && has_fen && names.contains("SetUp") { fail .Invalid("SetUp conflicts with FEN") }
+    let g = Game.new(parse(root)?)
+    for note in preface { comment(mut g.nodes[0],note) }
+    g.tags = move tags
+    let stack: Vec<u64> = []
+    let ended = false
+    let intro = ""
+    let at_branch = false
+    while i < s.len() {
+        let c = s.byte(i)
+        let space = space_at(s,i)
+        if space > 0 { i += space; continue }
+        if c == '{' || c == ';' {
+            let end = comment_end(s,i)?
+            if at_branch { intro.push(s[i+1..end]); intro.push(" ") }
+            else { comment(mut g.nodes[g.cursor],s[i+1..end]) }
+            i = end+1
+            continue
+        }
+        if ended { fail .Invalid("Paste only one game") }
+        if c == '(' {
+            if g.cursor == 0 { fail .Invalid("Variation requires a preceding move") }
+            if at_branch { fail .Invalid("Empty variation") }
+            at_branch = true
+            stack.push(g.cursor)
+            g.cursor = g.nodes[g.cursor].parent
+            i += 1
+            continue
+        }
+        if c == ')' {
+            if at_branch { fail .Invalid("Empty variation") }
+            if stack.is_empty() { fail .Invalid("Unexpected )") }
+            g.cursor = stack.pop() ?? 0
+            i += 1
+            continue
+        }
+        let start = i
+        i += 1
+        while i < s.len() {
+            let x = s.byte(i)
+            // A promotion such as b8(Q) is one token, unlike a variation.
+            if x == '(' && i+2 < s.len() && s.byte(i+2) == ')' && (s.byte(i-1) == '1' || s.byte(i-1) == '8') {
+                let piece = s.byte(i+1)
+                if piece == 'Q' || piece == 'R' || piece == 'B' || piece == 'N' { i += 3; continue }
+            }
+            if space_at(s,i) > 0 || x == '*' || x == '(' || x == ')' || x == '{' || x == ';' || x == '$' { break }
+            i += 1
+        }
+        let word = s[start..i].clone()
+        if word.contains("…") { word = word.replace("…","...") }
+        let outcome = result_text(word)
+        if valid_result(outcome) {
+            if has_result && outcome != result { fail .Invalid("Game result conflicts with Result header") }
+            result = move outcome
+            ended = true
+        } else if c == '$' {
+            if g.cursor == 0 || at_branch || (std.num.parse_u64(word[1..word.len()]) ?? 256) > 255 {
+                fail .Invalid("Invalid annotation $word")
+            }
+            let nag = match word {
+                "$$1" => "!", "$$2" => "?", "$$3" => "!!", "$$4" => "??", "$$5" => "!?", "$$6" => "?!",
+                _ => word.clone(),
+            }
+            // Only the first symbolic annotation belongs in the editable suffix.
+            if g.nodes[g.cursor].glyph.is_empty() && g.nodes[g.cursor].nags.is_empty() && !nag.starts_with("$$") {
+                g.nodes[g.cursor].glyph = move nag
+            } else {
+                g.nodes[g.cursor].nags.push(word.clone())
+            }
+        } else {
+            let previous = g.cursor
+            read_token(mut g,word,at_branch)?
+            if at_branch && previous != g.cursor {
+                if !intro.is_empty() { g.nodes[g.cursor].intro = intro.trim().replace("{","").replace("}",""); intro = "" }
+                at_branch = false
+            }
+        }
+    }
+    if !stack.is_empty() { fail .Invalid("Unclosed variation") }
+    if g.nodes.len() == 1 && g.tags.is_empty() && !ended && !has_fen { fail .Invalid("No moves found") }
+    g.result_header = has_result || !g.tags.is_empty() || has_fen
+    g.result = move result
+    g.cursor = 0
+    if g.pgn().len() > MAX_PGN_BYTES { fail .Invalid("Normalized PGN exceeds 256 KiB") }
+    g
+}
+
+priv fn write_notes(mut out: str, node: Node) {
+    if node.note.is_empty() && node.marks.is_empty() { return }
+    out.push(" {")
+    out.push(node.note.replace("}","").replace("{",""))
+    for len in [3u64,5u64] {
+        let marks: Vec<str> = []
+        for mark in node.marks { if mark.len() == len { marks.push(mark.clone()) } }
+        if !marks.is_empty() {
+            let tag = if len == 3 { "csl" } else { "cal" }
+            out.push(" [%$tag ${std.text.join(marks,",")}]")
+        }
+    }
+    out.push("}")
+}
+
+pub fn Game.pgn(g: Game) -> str {
+    let s = ""
+    for tag in g.tags { s.push("$tag\n") }
+    let start = g.nodes[0].pos.fen()
+    if start != START { s.push("[SetUp \"1\"]\n[FEN \"$start\"]\n") }
+    if g.result_header { s.push("[Result \"${g.result}\"]\n\n") }
+    write_notes(mut s,g.nodes[0])
+    if s.ends_with("}") { s.push(" ") }
+    let first = true
+    for item in g.items() {
+        match item {
+            .Move(id) => {
+                let n = g.nodes[id]
+                let before = g.nodes[n.parent].pos
+                let alternative = id != g.nodes[n.parent].children[0]
+                if alternative && !n.intro.is_empty() { s.push("{${n.intro}} ") }
+                if before.white || first { s.push(n.label(before)) }
+                else { s.push(n.annotated()) }
+                // A promoted line no longer has a variation opening. Keep
+                // the introduction on its move, away from the previous ply.
+                if !alternative && !n.intro.is_empty() { s.push(" {${n.intro}}") }
+                write_notes(mut s,n)
+                first = false
+            },
+            .Open => { s.push("("); first = true; continue },
+            .Close => { s.push(")"); first = true },
+            .Next(_) => (),
+        }
+        s.push(" ")
+    }
+    s.push(g.result)
+    s
+}
