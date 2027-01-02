@@ -1,0 +1,7 @@
+Package {
+    name: "chess_wasm"
+    version: "0.2.0"
+    caps: []
+    ffi: Ffi { symbols: ["chess_open","chess_play","chess_perft","chess_read_pgn","chess_write_pgn","chess_size","chess_take"] }
+    deps: [Dep { name: "chess" }]
+}

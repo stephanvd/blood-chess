@@ -1,0 +1,82 @@
+namespace chess_wasm
+
+pub fn succeed(json: str) -> str { "{\"ok\":$json}" }
+pub fn refuse(reason: str) -> str { "{\"error\":${std.json.encode(reason)}}" }
+
+priv fn store(move text: str) -> u64 {
+    match std.hot.try_box_new<str>(move text) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+priv fn decode_line(bytes: [u8]) -> chess.Line fails { chess.Error } {
+    std.json.decode_bytes<chess.Line>(bytes) catch { std.json.Bad { .. } => fail .Invalid("Expected a line with initialFen and moves") }
+}
+
+priv fn text_of(bytes: [u8]) -> str fails { chess.Error } {
+    bytes.to_str() catch { std.Malformed { .. } => fail .Invalid("Expected UTF-8 text") }
+}
+
+priv fn respond(result: Result<str, chess.Error>) -> u64 {
+    store(match result {
+        .Ok(json) => succeed(json),
+        .Err(chess.Error.Invalid(reason)) => refuse(reason),
+    })
+}
+
+priv fn open_line(line: [u8]) -> str fails { chess.Error } {
+    let l = decode_line(line)?
+    std.json.encode(view(replay(l.initialFen,l.moves)?))
+}
+
+priv fn play_line(line: [u8], move_text: [u8]) -> str fails { chess.Error } {
+    let l = decode_line(line)?
+    let g = replay(l.initialFen,l.moves)?
+    let m = g.pos().read_san(text_of(move_text)?)?
+    g.append_move(m)?
+    std.json.encode(view(g))
+}
+
+priv fn count_lines(fen: [u8], depth: u32) -> str fails { chess.Error } {
+    let p = chess.parse(text_of(fen)?)?
+    "${p.perft(depth.to_u64())}"
+}
+
+priv fn read_game(text: [u8]) -> str fails { chess.Error } {
+    std.json.encode(pgn_view(chess.import_pgn(text_of(text)?)?))
+}
+
+priv fn write_game(request: [u8]) -> str fails { chess.Error } {
+    let r = std.json.decode_bytes<PgnRequest>(request) catch { std.json.Bad { .. } => fail .Invalid("Invalid PGN request") }
+    std.json.encode(write_pgn(r)?)
+}
+
+@export("chess_open")
+pub fn chess_open(line: [u8]) -> u64 { respond(try open_line(line)) }
+
+@export("chess_play")
+pub fn chess_play(line: [u8], move_text: [u8]) -> u64 { respond(try play_line(line,move_text)) }
+
+@export("chess_perft")
+pub fn chess_perft(fen: [u8], depth: u32) -> u64 { respond(try count_lines(fen,depth)) }
+
+@export("chess_read_pgn")
+pub fn chess_read_pgn(text: [u8]) -> u64 { respond(try read_game(text)) }
+
+@export("chess_write_pgn")
+pub fn chess_write_pgn(request: [u8]) -> u64 { respond(try write_game(request)) }
+
+@export("chess_size")
+pub fn chess_size(handle: u64) -> u32 {
+    (std.hot.try_with_box<str, u64>(handle) { text => text.len() } ?? 0).to_u32()
+}
+
+@export("chess_take")
+pub fn chess_take(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(text) = std.hot.try_box_into_inner<str>(handle) else { return 0 }
+    if out.len() != text.len() { return 0 }
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    1
+}

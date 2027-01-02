@@ -1,0 +1,39 @@
+{
+  "name": "blood-chess",
+  "version": "0.2.0",
+  "description": "Chess rules, notation, draws and PGN for JavaScript, compiled from Blood to WebAssembly",
+  "type": "module",
+  "license": "MIT",
+  "author": "Stephan van Diepen",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stephanvd/blood-chess.git",
+    "directory": "js"
+  },
+  "homepage": "https://github.com/stephanvd/blood-chess/tree/main/js#readme",
+  "bugs": "https://github.com/stephanvd/blood-chess/issues",
+  "keywords": ["chess", "pgn", "fen", "san", "uci", "legal-moves", "wasm", "webassembly", "blood"],
+  "sideEffects": false,
+  "engines": { "node": ">=20" },
+  "files": ["core.js", "index.js", "node.js", "index.d.ts", "chess.wasm", "README.md", "LICENSE"],
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "node": "./node.js",
+      "default": "./index.js"
+    },
+    "./chess.wasm": "./chess.wasm",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit --strict --module nodenext --target es2022 --lib es2022,dom test/types.ts",
+    "prepack": "node build.mjs"
+  },
+  "devDependencies": {
+    "chess.js": "1.4.0",
+    "typescript": "5.9.3"
+  }
+}
