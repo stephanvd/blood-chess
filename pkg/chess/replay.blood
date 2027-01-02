@@ -12,6 +12,7 @@ pub struct Verdict {
     pub legal: Vec<str>
     pub status: str
     pub claim: str
+    pub outcome: str
 }
 
 pub fn Line.replay(line: Line) -> Verdict fails { Error } {
@@ -27,7 +28,7 @@ pub fn Line.replay(line: Line) -> Verdict fails { Error } {
     let decision = p.adjudicate(history)
     let legal: Vec<str> = []
     for m in p.legal() { legal.push(m.uci()) }
-    Verdict { fen: p.fen(), legal, status: decision.status, claim: decision.claim }
+    Verdict { fen: p.fen(), legal, status: decision.status, claim: decision.claim, outcome: decision.outcome.name() }
 }
 
 test "active line carries repetition without trusting the final board" {

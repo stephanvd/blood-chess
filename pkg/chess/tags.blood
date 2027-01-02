@@ -1,0 +1,49 @@
+namespace chess
+
+priv fn tag_name(tag: str) -> str {
+    let quote = tag.find("\"") ?? tag.len()
+    tag[1..quote].trim()
+}
+
+priv fn valid_tag_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for c in std.bytes.of_str(name) {
+        if !std.text.is_ascii_upper(c) && !std.text.is_ascii_lower(c) && !(c >= '0' && c <= '9') && c != '_' { return false }
+    }
+    true
+}
+
+pub fn Game.tag_names(g: Game) -> Vec<str> {
+    let names: Vec<str> = []
+    for tag in g.tags { names.push(tag_name(tag)) }
+    names
+}
+
+pub fn Game.tag(g: Game, name: str) -> Option<str> {
+    for tag in g.tags {
+        if tag_name(tag) != name { continue }
+        let bytes = std.bytes.of_str(tag)
+        let out = std.bytes.Bytes.new()
+        let i = (tag.find("\"") ?? 0) + 1
+        while i < bytes.len() && bytes[i] != '"' {
+            if bytes[i] == '\\' && i+1 < bytes.len() { i += 1 }
+            out.push_byte(bytes[i])
+            i += 1
+        }
+        return .Some(out.to_str() ?? "")
+    }
+    .None
+}
+
+pub fn Game.set_tag(mut g: Game, name: str, value: str) fails { Error } {
+    if !valid_tag_name(name) { fail .Invalid("Malformed PGN tag") }
+    if name == "FEN" || name == "SetUp" || name == "Result" { fail .Invalid("$name comes from the game itself") }
+    if value.contains("\n") || value.contains("\r") { fail .Invalid("PGN tags are limited to one line") }
+    let escaped = value.replace("\\","\\\\").replace("\"","\\\"")
+    let tag = "[$name \"$escaped\"]"
+    g.result_header = true
+    for i in 0..g.tags.len() {
+        if tag_name(g.tags[i]) == name { g.tags[i] = move tag; return }
+    }
+    g.tags.push(move tag)
+}

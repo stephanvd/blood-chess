@@ -1,0 +1,33 @@
+namespace chess
+
+test "typed outcomes agree with the status text and mate takes precedence" {
+    let p = parse("7k/8/8/8/8/8/6R1/7K w - - 100 52")?
+    assert p.outcome(1) == .FiftyMoveClaim
+    assert p.outcome(3) == .ThreefoldClaim
+    assert p.outcome(5) == .FivefoldRepetition
+    p.half = 150
+    assert p.outcome(1) == .SeventyFiveMoves
+    assert parse("7k/6Q1/5K2/8/8/8/8/8 b - - 150 80")?.outcome(1) == .Checkmate
+    assert parse("7k/5Q2/6K1/8/8/8/8/8 b - - 1 1")?.outcome(1) == .Stalemate
+    assert parse("7k/8/8/p1p1p1p1/P1P1P1P1/8/8/7K w - - 0 1")?.outcome(1) == .DeadPosition
+    assert parse("startpos")?.outcome(1) == .Ongoing
+    assert parse("7k/8/8/8/8/8/7r/7K w - - 0 1")?.outcome(1) == .Ongoing
+}
+
+test "a claimable draw leaves the game running" {
+    for o in [Outcome.Ongoing,Outcome.ThreefoldClaim,Outcome.FiftyMoveClaim] { assert !o.is_over() }
+    for o in [Outcome.Checkmate,Outcome.Stalemate,Outcome.DeadPosition,Outcome.FivefoldRepetition,Outcome.SeventyFiveMoves] {
+        assert o.is_over()
+    }
+}
+
+test "replay and adjudication report the typed outcome of the selected line" {
+    let line = Line { initialFen: "startpos", moves: ["f2f3","e7e5","g2g4","d8h4"] }
+    assert line.replay()?.outcome == "Checkmate"
+    let g = import_pgn("1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 Ng8")?
+    g.cursor = 8
+    assert g.adjudicate().outcome == .ThreefoldClaim
+    g.cursor = 7
+    assert g.adjudicate().outcome == .Ongoing
+    assert g.adjudicate().claim.contains("Ng8")
+}
