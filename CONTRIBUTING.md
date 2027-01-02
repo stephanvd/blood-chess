@@ -35,4 +35,4 @@ Every public function belongs in [docs/API.md](docs/API.md). `tests/docs.mjs` fa
 1. Update the version in `pkg/*/package.blood` and `js/package.json`, the install commands in the docs and the changelog.
 2. Merge, then tag the commit as `vX.Y.Z` and push the tag.
 3. Run `./tests/install.sh github:stephanvd/blood-chess@vX.Y.Z` against the published tag.
-4. Run `npm publish` from `js`. It rebuilds the WebAssembly module first.
+4. Run `npm publish` from `js`. It rebuilds the WebAssembly module first. Before the first publish, change the install steps in `js/README.md` to `npm install blood-chess`.

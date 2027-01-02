@@ -4,8 +4,17 @@ Chess rules, notation, draws and PGN, written in [Blood](https://github.com/anom
 
 The JavaScript package is experimental. Its API can still change before 1.0.
 
+It is not on npm yet. Build a package file from a checkout of this repository. You need Blood, Node 20 or newer, Clang and wasm-ld.
+
 ```sh
-npm install blood-chess
+cd js
+npm pack
+```
+
+Then install that file in your own project.
+
+```sh
+npm install /path/to/blood-chess-0.2.0.tgz
 ```
 
 ```js
