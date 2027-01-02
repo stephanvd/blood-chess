@@ -1,0 +1,133 @@
+namespace chess_wasm
+
+@derive(std.Json)
+pub struct LegalMove {
+    pub uci: str
+    pub san: str
+    pub from: str
+    pub to: str
+    pub promotion: Option<str>
+    pub capture: bool
+}
+
+@derive(std.Json)
+pub struct GameView {
+    pub initialFen: str
+    pub moves: Vec<str>
+    pub sans: Vec<str>
+    pub fen: str
+    pub turn: str
+    pub check: bool
+    pub outcome: str
+    pub over: bool
+    pub status: str
+    pub claim: str
+    pub legal: Vec<LegalMove>
+}
+
+@derive(std.Json)
+pub struct PgnNode {
+    pub parent: u64
+    pub children: Vec<u64>
+    pub uci: str
+    pub san: str
+    pub fen: str
+    pub intro: str
+    pub comment: str
+    pub glyph: str
+    pub nags: Vec<str>
+    pub marks: Vec<str>
+}
+
+@derive(std.Json)
+pub struct PgnTag {
+    pub name: str
+    pub value: str
+}
+
+@derive(std.Json)
+pub struct PgnView {
+    pub initialFen: str
+    pub moves: Vec<str>
+    pub tags: Vec<PgnTag>
+    pub result: str
+    pub nodes: Vec<PgnNode>
+    pub pgn: str
+}
+
+@derive(std.Json)
+pub struct PgnRequest {
+    pub initialFen: str
+    pub moves: Vec<str>
+    pub tags: Vec<PgnTag>
+    pub result: str
+}
+
+pub fn replay(initial: str, moves: [str]) -> chess.Game fails { chess.Error } {
+    if moves.len() > chess.MAX_MOVES { fail .Invalid("Line too long") }
+    let g = chess.Game.new(chess.parse(initial)?)
+    for uci in moves {
+        let m = g.pos().find(uci)?
+        g.append_move(m)?
+    }
+    g
+}
+
+pub fn view(g: chess.Game) -> GameView {
+    let p = g.pos()
+    let verdict = g.adjudicate()
+    let legal: Vec<LegalMove> = []
+    for m in p.legal() {
+        let role = std.text.ascii_lower(p.piece(m.src))
+        legal.push(LegalMove {
+            uci: m.uci(), san: p.san(m), from: chess.name(m.src), to: chess.name(m.dst),
+            promotion: if m.promotion == 0 { .None } else { .Some(chess.letter(m.promotion)) },
+            capture: p.piece(m.dst) != 0 || (role == 'p' && m.dst == p.ep),
+        })
+    }
+    let sans: Vec<str> = []
+    let i = g.cursor
+    while i != 0 {
+        sans.push(g.nodes[i].san.clone())
+        i = g.nodes[i].parent
+    }
+    sans.reverse()
+    GameView {
+        initialFen: g.nodes[0].pos.fen(), moves: g.path(g.cursor), sans, fen: p.fen(),
+        turn: if p.white { "white" } else { "black" }, check: p.check(),
+        outcome: verdict.outcome.name(), over: verdict.outcome.is_over(),
+        status: verdict.status, claim: verdict.claim, legal,
+    }
+}
+
+pub fn pgn_view(g: chess.Game) -> PgnView {
+    let nodes: Vec<PgnNode> = []
+    for n in g.nodes {
+        nodes.push(PgnNode {
+            parent: n.parent, children: n.children.clone(), uci: n.uci.clone(), san: n.san.clone(), fen: n.pos.fen(),
+            intro: n.intro.clone(), comment: n.note.clone(), glyph: n.glyph.clone(), nags: n.nags.clone(), marks: n.marks.clone(),
+        })
+    }
+    let tags: Vec<PgnTag> = []
+    for name in g.tag_names() {
+        let value = g.tag(name) ?? ""
+        tags.push(PgnTag { name: name.clone(), value })
+    }
+    let last: u64 = 0
+    while !g.nodes[last].children.is_empty() { last = g.nodes[last].children[0] }
+    PgnView {
+        initialFen: g.nodes[0].pos.fen(), moves: g.path(last), tags, result: g.result.clone(), nodes, pgn: g.pgn(),
+    }
+}
+
+pub fn write_pgn(request: PgnRequest) -> str fails { chess.Error } {
+    let g = replay(request.initialFen,request.moves)?
+    for tag in request.tags { g.set_tag(tag.name,tag.value)? }
+    match request.result {
+        "*" | "1-0" | "0-1" | "1/2-1/2" => g.result = request.result.clone(),
+        _ => fail .Invalid("Invalid PGN result"),
+    }
+    let text = g.pgn()
+    if text.len() > chess.MAX_PGN_BYTES { fail .Invalid("PGN exceeds 256 KiB") }
+    text
+}

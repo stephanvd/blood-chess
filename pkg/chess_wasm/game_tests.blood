@@ -1,0 +1,31 @@
+namespace chess_wasm
+
+test "a view carries the line, both notations and the outcome" {
+    let v = view(replay("startpos",["f2f3","e7e5","g2g4","d8h4"])?)
+    assert std.text.join(v.sans," ") == "f3 e5 g4 Qh4#"
+    assert v.outcome == "Checkmate" && v.over && v.check && v.legal.is_empty()
+    assert v.initialFen == chess.START
+    assert (try replay("startpos",["e2e5"])).is_err()
+}
+
+test "captures include en passant and promotions name the piece" {
+    let ep = view(replay("startpos",["e2e4","a7a6","e4e5","d7d5"])?)
+    let found = false
+    for m in ep.legal { if m.uci == "e5d6" { found = m.capture && m.san == "exd6" } }
+    assert found
+    let promo = view(replay("7k/1P6/8/8/8/8/8/K7 w - - 0 1",[])?)
+    let pieces = ""
+    for m in promo.legal { if m.promotion is .Some(c) { pieces.push(c) } }
+    assert pieces == "qrbn"
+}
+
+test "written PGN imports with the same moves, tags and result" {
+    let text = write_pgn(PgnRequest {
+        initialFen: "startpos", moves: ["e2e4","c7c5"],
+        tags: [PgnTag { name: "White", value: "Ada \"Countess\"" }], result: "1-0",
+    })?
+    let v = pgn_view(chess.import_pgn(text)?)
+    assert std.text.join(v.moves," ") == "e2e4 c7c5"
+    assert v.tags[0].value == "Ada \"Countess\"" && v.result == "1-0"
+    assert v.nodes.len() == 3 && v.nodes[2].parent == 1
+}
