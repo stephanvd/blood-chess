@@ -1,6 +1,6 @@
 # Reproduce the numbers
 
-[All positions and results](RESULTS.md) · [Raw samples](runs/) · [Article](../README.md)
+[All positions and results](RESULTS.md) · [Raw samples](runs/) · [Article](../docs/article.md)
 
 We [froze the engine](https://github.com/stephanvd/blood-chess/commit/b55fcc36161b04ec8b29013b8105dd74fd1235a5) after optimizing on [37 original positions](original.json), [100 January games](holdout.json), [100 February games](fresh.json) and [100 March games](march.json). We kept the same sampling rule and [committed the 100 April positions and Stockfish reference counts](https://github.com/stephanvd/blood-chess/commit/470a148ef04615f9b138a9c1aada20eef575ddd4) before timing any of them.
 

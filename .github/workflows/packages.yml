@@ -1,4 +1,4 @@
-name: Blood packages
+name: Packages
 
 on: [push, pull_request]
 
@@ -6,18 +6,32 @@ permissions:
   contents: read
 
 jobs:
-  install:
+  blood:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 0.0.28
+            sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          - version: 0.0.30
+            sha256: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+    name: Blood ${{ matrix.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      BLOOD_TOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.28
+      - name: Install Blood
         working-directory: ${{ runner.temp }}
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
         run: |
-          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz -o blood.tar.gz
-          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-linux-x86_64.tar.gz" -o blood.tar.gz
+          echo "$SHA256  blood.tar.gz" | sha256sum -c
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
@@ -28,3 +42,13 @@ jobs:
           blood lint
       - name: Install and test both packages in a fresh consumer
         run: ./tests/install.sh
+      - name: Run the documented examples
+        run: node tests/docs.mjs
+      - name: Build and test the JavaScript package
+        working-directory: js
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm test
+          npm run typecheck
+          npm pack --dry-run --ignore-scripts
