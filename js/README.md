@@ -2,6 +2,8 @@
 
 Chess rules, notation, draws and PGN, written in [Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly. It has no dependencies, ships TypeScript types and works in browsers, Node, React, Vue, Svelte or anything else that runs JavaScript.
 
+The JavaScript package is experimental. Its API can still change before 1.0.
+
 ```sh
 npm install blood-chess
 ```
