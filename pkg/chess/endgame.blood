@@ -103,25 +103,62 @@ pub fn Position.mate_reachability(p: Position, limit: Option<u64>) -> MateReacha
     explore(p,limit,false)
 }
 
-pub fn Position.status(p: Position, repeats: u64) -> str {
-    let moves = p.legal()
-    if moves.is_empty() { return if p.check() { "Checkmate" } else { "Stalemate" } }
-    if dead(p) || all_dead(p,moves) || (moves.len() == 1 && forced_dead(p,moves[0])) {
-        return "Draw · dead position"
-    }
-    if moves.len() <= MAX_BRANCHES && !small(p) && explore(p,.Some(2048),true) is .Dead {
-        return "Draw · dead position"
-    }
-    if repeats >= 5 { return "Draw · fivefold repetition" }
-    if p.half >= 150 { return "Draw · 75 moves" }
-    if repeats >= 3 { return "Draw claim · repetition" }
-    if p.half >= 100 { return "Draw claim · 50 moves" }
-    if p.check() { "Check" } else if p.white { "White to move" } else { "Black to move" }
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Ongoing, Checkmate, Stalemate, DeadPosition, FivefoldRepetition, SeventyFiveMoves, ThreefoldClaim, FiftyMoveClaim
 }
+
+pub fn Outcome.is_over(o: Outcome) -> bool {
+    match o {
+        .Ongoing | .ThreefoldClaim | .FiftyMoveClaim => false,
+        _ => true,
+    }
+}
+
+pub fn Outcome.name(o: Outcome) -> str {
+    match o {
+        .Ongoing => "Ongoing",
+        .Checkmate => "Checkmate",
+        .Stalemate => "Stalemate",
+        .DeadPosition => "DeadPosition",
+        .FivefoldRepetition => "FivefoldRepetition",
+        .SeventyFiveMoves => "SeventyFiveMoves",
+        .ThreefoldClaim => "ThreefoldClaim",
+        .FiftyMoveClaim => "FiftyMoveClaim",
+    }
+}
+
+pub fn Position.outcome(p: Position, repeats: u64) -> Outcome {
+    let moves = p.legal()
+    if moves.is_empty() { return if p.check() { .Checkmate } else { .Stalemate } }
+    if dead(p) || all_dead(p,moves) || (moves.len() == 1 && forced_dead(p,moves[0])) { return .DeadPosition }
+    if moves.len() <= MAX_BRANCHES && !small(p) && explore(p,.Some(2048),true) is .Dead { return .DeadPosition }
+    if repeats >= 5 { return .FivefoldRepetition }
+    if p.half >= 150 { return .SeventyFiveMoves }
+    if repeats >= 3 { return .ThreefoldClaim }
+    if p.half >= 100 { return .FiftyMoveClaim }
+    .Ongoing
+}
+
+priv fn describe(p: Position, outcome: Outcome) -> str {
+    match outcome {
+        .Checkmate => "Checkmate",
+        .Stalemate => "Stalemate",
+        .DeadPosition => "Draw · dead position",
+        .FivefoldRepetition => "Draw · fivefold repetition",
+        .SeventyFiveMoves => "Draw · 75 moves",
+        .ThreefoldClaim => "Draw claim · repetition",
+        .FiftyMoveClaim => "Draw claim · 50 moves",
+        .Ongoing => if p.check() { "Check" } else if p.white { "White to move" } else { "Black to move" },
+    }
+}
+
+pub fn Position.status(p: Position, repeats: u64) -> str { describe(p,p.outcome(repeats)) }
 
 pub struct Adjudication {
     pub status: str
     pub claim: str = ""
+    pub outcome: Outcome = .Ongoing
 }
 
 // History contains ancestors only, on the selected line. An intended move
@@ -129,7 +166,8 @@ pub struct Adjudication {
 pub fn Position.adjudicate(p: Position, history: [Position]) -> Adjudication {
     let occurrences: u64 = 1
     for earlier in history { if p.same(earlier) { occurrences += 1 } }
-    let result = Adjudication { status: p.status(occurrences) }
+    let outcome = p.outcome(occurrences)
+    let result = Adjudication { status: describe(p,outcome), outcome }
     if result.status.starts_with("Draw") || p.half < 7 || p.half >= 100 { return result }
     if p.half < 99 && history.len() < 7 { return result }
     for m in p.legal() {

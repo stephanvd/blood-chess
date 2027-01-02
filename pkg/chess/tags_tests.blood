@@ -1,0 +1,21 @@
+namespace chess
+
+test "tags read and write through names and survive a PGN round trip" {
+    let g = import_pgn("[Event \"Club \\\"A\\\" \\\\ final\"] [White \"Ada\"] 1.e4 *")?
+    assert g.tag("Event") is .Some(event) && event == "Club \"A\" \\ final"
+    assert g.tag("Black") is .None
+    g.set_tag("Event","Rapid \"B\" \\ 1")?
+    g.set_tag("Black","Grace")?
+    let h = import_pgn(g.pgn())?
+    assert h.tag("Event") is .Some(event) && event == "Rapid \"B\" \\ 1"
+    assert h.tag("White") is .Some(white) && white == "Ada"
+    assert h.tag("Black") is .Some(black) && black == "Grace"
+    assert h.tags.len() == 3
+}
+
+test "tags that the game derives or that would corrupt the header are refused" {
+    let g = Game.new(parse("startpos")?)
+    for name in ["FEN","SetUp","Result","","Bad Name","Naïve"] { assert (try g.set_tag(name,"x")).is_err() }
+    assert (try g.set_tag("Event","two\nlines")).is_err()
+    assert g.tags.is_empty()
+}
