@@ -1,6 +1,6 @@
 # Authorship and sources
 
-Stephan van Diepen wrote this article and developed blood-chess with OpenAI Codex. The original software and scripts are under the [MIT license](LICENSE). The article, diagrams and launch copy are under [CC BY 4.0](LICENSE-ARTICLE). Credit Stephan van Diepen, link to [blood-chess](https://github.com/stephanvd/blood-chess) and [the license](https://creativecommons.org/licenses/by/4.0/), and identify changes. Third-party materials retain their own terms.
+Stephan van Diepen wrote [the article](docs/article.md) and developed blood-chess with OpenAI Codex. The original software and scripts are under the [MIT license](LICENSE). The article, diagrams and launch copy are under [CC BY 4.0](LICENSE-ARTICLE). Credit Stephan van Diepen, link to [blood-chess](https://github.com/stephanvd/blood-chess) and [the license](https://creativecommons.org/licenses/by/4.0/), and identify changes. Third-party materials retain their own terms.
 
 ## Test data and methods
 
