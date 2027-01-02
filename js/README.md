@@ -153,7 +153,7 @@ A *line* is a FEN string, `"startpos"`, or an object with `initialFen` and UCI `
 | `chess.undo(line, plies = 1)` | Takes back moves |
 | `chess.readPgn(text)` | One game of up to 256 KiB, with `tags`, `result`, `nodes` and the main line in `moves` |
 | `chess.writePgn(line, { tags, result })` | PGN text for a line |
-| `chess.perft(fen, depth)` | Counts legal lines. Deep counts block the thread, so run them in a worker. |
+| `chess.perft(fen, depth)` | Counts legal lines. Deep counts block the thread, so run them in a worker. Throws if the total is above `Number.MAX_SAFE_INTEGER`. |
 | `destinations(game)` | Legal target squares per origin |
 
 A game has these fields.

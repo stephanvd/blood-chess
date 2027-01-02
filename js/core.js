@@ -73,7 +73,9 @@ export function createChess(module) {
     },
     perft(fen, depth) {
       if (!Number.isInteger(depth) || depth < 0 || depth > 255) throw new ChessError("Invalid perft depth");
-      return invoke("chess_perft", [fen], depth);
+      const total = invoke("chess_perft", [fen], depth);
+      if (!Number.isSafeInteger(total)) throw new ChessError("The perft total is too large for a JavaScript number");
+      return total;
     },
     readPgn(text) {
       const game = invoke("chess_read_pgn", [text]);
