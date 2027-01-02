@@ -85,6 +85,29 @@ test("an engine trap restarts the instance", async t => {
   assert.equal(own.perft(START, 3), 8902);
 });
 
+test("a perft total beyond the safe integer range is refused", async t => {
+  const bytes = await readFile(new URL("../chess.wasm", import.meta.url));
+  const Real = WebAssembly.Instance;
+  let total;
+  t.after(() => { WebAssembly.Instance = Real; });
+  WebAssembly.Instance = function (...args) {
+    const { exports } = new Real(...args);
+    const reply = () => new TextEncoder().encode(`{"ok":${total}}`);
+    return {
+      exports: {
+        ...exports,
+        chess_size: () => reply().length,
+        chess_take(handle, at, size) { new Uint8Array(exports.memory.buffer, at, size).set(reply()); },
+      },
+    };
+  };
+  const own = await loadChess(bytes);
+  total = "9007199254740991";
+  assert.equal(own.perft(START, 1), Number.MAX_SAFE_INTEGER);
+  total = "62854969236701747";
+  assert.throws(() => own.perft(START, 1), { name: "ChessError", message: /too large/ });
+});
+
 test("repeated calls stop growing the WebAssembly memory", async t => {
   const bytes = await readFile(new URL("../chess.wasm", import.meta.url));
   const Real = WebAssembly.Instance;
